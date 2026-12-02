@@ -2,22 +2,69 @@
   <section class="glass-card flex flex-col gap-5 p-5 sm:p-6">
     <!-- Top Control Bar: Modes + CTA -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <!-- Mode Selector -->
+      <!-- Mode Selector with Objective Info Tooltips & Cache Indicators -->
       <div class="glass-segment-track flex flex-wrap items-center gap-1 rounded-2xl p-1">
-        <button
-          v-for="m in modeOptions"
+        <div
+          v-for="(m, mIdx) in modeOptions"
           :key="m.id"
-          :disabled="isRunning"
-          @click="$emit('select-mode', m.id)"
-          class="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed"
-          :class="
-            mode === m.id
-              ? 'glass-segment-active text-slate-900 dark:text-white'
-              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-          "
+          class="group relative flex items-center"
         >
-          {{ tr(m.labelKey) }}
-        </button>
+          <div
+            class="flex items-center rounded-xl transition"
+            :class="
+              mode === m.id
+                ? 'glass-segment-active text-slate-900 dark:text-white'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            "
+          >
+            <button
+              type="button"
+              :disabled="isRunning"
+              @click="$emit('select-mode', m.id)"
+              class="flex cursor-pointer items-center gap-1.5 py-1.5 pl-2.5 pr-1 text-xs font-medium disabled:cursor-not-allowed sm:pl-3"
+            >
+              <span
+                v-if="validModes && validModes[m.id]"
+                class="h-1.5 w-1.5 rounded-full bg-emerald-500"
+              ></span>
+              <span>{{ tr(m.labelKey) }}</span>
+            </button>
+            <button
+              type="button"
+              @click.stop="toggleTooltip(m.id)"
+              class="mr-1 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-900/10 hover:text-slate-700 dark:hover:bg-white/15 dark:hover:text-slate-200"
+              :aria-label="tr(m.labelKey)"
+            >
+              <Info class="h-3 w-3" />
+            </button>
+          </div>
+
+          <!-- Frosted Glass Tooltip (Hover + Focus + Mobile Tap) -->
+          <div
+            class="pointer-events-none absolute top-full z-30 mt-2 w-72 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 text-left text-[11px] leading-relaxed text-slate-700 shadow-xl backdrop-blur-xl transition-all duration-150 dark:border-white/15 dark:bg-slate-900/95 dark:text-slate-200 sm:w-80"
+            :class="[
+              mIdx >= 2 ? 'right-0 sm:left-0 sm:right-auto' : 'left-0',
+              activeTooltip === m.id
+                ? 'visible translate-y-0 opacity-100'
+                : 'invisible -translate-y-1 opacity-0 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100'
+            ]"
+          >
+            <div class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+              <Info class="h-3.5 w-3.5 text-sky-500" />
+              <span>{{ tr(m.labelKey) }}</span>
+            </div>
+            <div class="space-y-1.5">
+              <div>
+                <span class="font-semibold text-sky-600 dark:text-sky-400">{{ tr('modeTooltipTestLabel') }}：</span>
+                <span>{{ tr(m.whatKey) }}</span>
+              </div>
+              <div>
+                <span class="font-semibold text-amber-600 dark:text-amber-400">{{ tr('modeTooltipImpactLabel') }}：</span>
+                <span>{{ tr(m.impactKey) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Action & Optional Token -->
@@ -57,7 +104,7 @@
       </div>
     </div>
 
-    <!-- Private Token Notice or Error Alert -->
+    <!-- Private Token Notice / Error Alert / Cache Validity Pill -->
     <div
       v-if="snapshot.error"
       class="flex items-start gap-2.5 rounded-2xl border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-xs text-rose-600 dark:text-rose-300"
@@ -71,6 +118,20 @@
     >
       <KeyRound class="h-4 w-4 shrink-0" />
       <span>{{ tr('tokenRequired') }}</span>
+    </div>
+    <div
+      v-else-if="cacheMeta?.expired && !isRunning"
+      class="flex items-center gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300"
+    >
+      <Clock class="h-3.5 w-3.5 shrink-0" />
+      <span>{{ tr('cacheExpiredNotice') }}</span>
+    </div>
+    <div
+      v-else-if="cacheRestoredText && snapshot.status === 'completed'"
+      class="flex items-center gap-2 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-700 dark:text-emerald-300 tabular-nums"
+    >
+      <Clock class="h-3.5 w-3.5 shrink-0" />
+      <span>{{ cacheRestoredText }}</span>
     </div>
 
     <!-- Primary Hero Metrics: Download & Upload -->
@@ -317,19 +378,22 @@ import {
   Radio,
   Zap,
   AlertTriangle,
-  KeyRound
+  KeyRound,
+  Info,
+  Clock
 } from 'lucide-vue-next'
 import TelemetryChart from './TelemetryChart.vue'
 import TtfbBreakdownPanel from './TtfbBreakdownPanel.vue'
 import { TEST_MODES } from '../utils/speedEngine.js'
+import { RESULT_TTL_MS } from '../utils/resultStorage.js'
 import { formatSpeed, formatSpeedText, formatMs } from '../utils/formatters.js'
 import { t } from '../utils/i18n.js'
 
 const MODE_OPTIONS = [
-  { id: 'standard', labelKey: 'modeStandard' },
-  { id: 'compare', labelKey: 'modeCompare' },
-  { id: 'endurance', labelKey: 'modeEndurance' },
-  { id: 'ttfb', labelKey: 'modeTtfb' }
+  { id: 'standard', labelKey: 'modeStandard', whatKey: 'modeStandardWhat', impactKey: 'modeStandardImpact' },
+  { id: 'compare', labelKey: 'modeCompare', whatKey: 'modeCompareWhat', impactKey: 'modeCompareImpact' },
+  { id: 'endurance', labelKey: 'modeEndurance', whatKey: 'modeEnduranceWhat', impactKey: 'modeEnduranceImpact' },
+  { id: 'ttfb', labelKey: 'modeTtfb', whatKey: 'modeTtfbWhat', impactKey: 'modeTtfbImpact' }
 ]
 
 const PHASE_LABEL_KEYS = {
@@ -352,6 +416,8 @@ export default {
     Zap,
     AlertTriangle,
     KeyRound,
+    Info,
+    Clock,
     TelemetryChart,
     TtfbBreakdownPanel
   },
@@ -360,13 +426,23 @@ export default {
     mode: { type: String, default: 'standard' },
     lang: { type: String, default: 'zh' },
     security: { type: Object, default: null },
-    token: { type: String, default: '' }
+    token: { type: String, default: '' },
+    cacheMeta: { type: Object, default: null },
+    validModes: { type: Object, default: () => ({}) },
+    nowTs: { type: Number, default: () => Date.now() }
   },
   emits: ['select-mode', 'start', 'stop', 'update:token'],
   data() {
     return {
-      modeOptions: MODE_OPTIONS
+      modeOptions: MODE_OPTIONS,
+      activeTooltip: null
     }
+  },
+  mounted() {
+    document.addEventListener('click', this.onDocClick)
+  },
+  beforeUnmount() {
+    document.removeEventListener('click', this.onDocClick)
   },
   computed: {
     isRunning() {
@@ -414,11 +490,28 @@ export default {
       if (this.snapshot.status === 'completed') return this.tr('completedHint')
       if (this.snapshot.status === 'aborted') return this.tr('abortedHint')
       return this.tr('readyHint')
+    },
+    cacheRestoredText() {
+      if (!this.cacheMeta?.savedAt) return ''
+      const elapsedMs = Math.max(0, this.nowTs - this.cacheMeta.savedAt)
+      const remainMs = Math.max(0, RESULT_TTL_MS - elapsedMs)
+      const elapsedMin = Math.floor(elapsedMs / 60000)
+      const remainMin = Math.max(1, Math.ceil(remainMs / 60000))
+      const agoPart = elapsedMin < 1
+        ? this.tr('cacheJustNow')
+        : `${elapsedMin} ${this.tr('cacheMinutesAgo')}`
+      return `${this.tr('cacheRestoredPrefix')} ${agoPart} · ${this.tr('cacheValidRemain')} ${remainMin} ${this.tr('cacheMinutesUnit')}`
     }
   },
   methods: {
     tr(key) {
       return t(this.lang, key)
+    },
+    toggleTooltip(id) {
+      this.activeTooltip = this.activeTooltip === id ? null : id
+    },
+    onDocClick() {
+      this.activeTooltip = null
     },
     fmtSpeed(v) {
       return formatSpeedText(v)

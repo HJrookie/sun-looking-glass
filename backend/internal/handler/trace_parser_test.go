@@ -78,3 +78,37 @@ func TestResolvePublicTargetSecurity(t *testing.T) {
 		t.Fatalf("expected 1.1.1.1 allowed, got ip=%s code=%s", ip, code)
 	}
 }
+
+func TestMTRRawAggregator(t *testing.T) {
+	agg := NewMTRRawAggregator("1.1.1.1")
+	lines := []string{
+		"h 0 10.0.0.1",
+		"x 0 0",
+		"p 0 550 0",
+		"x 1 0",
+		"h 2 59.43.130.1",
+		"x 2 0",
+		"p 2 12400 0",
+		"h 3 1.1.1.1",
+		"x 3 0",
+		"p 3 18200 0",
+		"x 2 1",
+		"p 2 12800 1",
+	}
+	for _, l := range lines {
+		agg.IngestLine(l)
+	}
+	hops := agg.Snapshot()
+	if len(hops) != 4 {
+		t.Fatalf("expected 4 hops, got %d", len(hops))
+	}
+	if !hops[1].Timeout || hops[1].Loss != 100 {
+		t.Fatalf("expected hop 2 timeout, got %+v", hops[1])
+	}
+	if hops[2].Host != "59.43.130.1" || hops[2].Sent != 2 || hops[2].Avg != 12.6 {
+		t.Fatalf("unexpected hop 3 metrics: %+v", hops[2])
+	}
+	if hops[3].Host != "1.1.1.1" || hops[3].Last != 18.2 {
+		t.Fatalf("unexpected hop 4 metrics: %+v", hops[3])
+	}
+}

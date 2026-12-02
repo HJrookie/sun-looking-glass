@@ -1,5 +1,5 @@
 <template>
-  <div class="relative min-h-screen px-4 py-5 sm:px-6 lg:px-8">
+  <div class="relative min-h-screen px-4 py-2 sm:px-6 lg:px-8">
     <!-- Apple Glassmorphism Ambient Orbs -->
     <div class="sun-ambient-canvas">
       <div class="ambient-orb orb-sun"></div>
@@ -28,6 +28,9 @@
             :mode="mode"
             :lang="lang"
             :security="info?.security || null"
+            :cache-meta="cacheMeta"
+            :valid-modes="validModes"
+            :now-ts="nowTs"
             v-model:token="token"
             @select-mode="selectMode"
             @start="startTest"
@@ -63,6 +66,7 @@ import SpeedHeroCard from './components/SpeedHeroCard.vue'
 import NodeInfoCard from './components/NodeInfoCard.vue'
 import RouteTraceCard from './components/RouteTraceCard.vue'
 import { SpeedTestEngine, createInitialSnapshot } from './utils/speedEngine.js'
+import { saveModeResult, loadModeResult, getValidModes, RESULT_TTL_MS } from './utils/resultStorage.js'
 import { extractUrlToken } from './utils/formatters.js'
 
 export default {
@@ -84,24 +88,42 @@ export default {
       errorMsg: '',
       sse: null,
       engine: null,
-      snapshot: createInitialSnapshot('standard')
+      snapshot: createInitialSnapshot('standard'),
+      cacheMeta: null,
+      validModes: {},
+      nowTs: Date.now(),
+      cacheCheckTimer: null
     }
   },
   mounted() {
     this.engine = new SpeedTestEngine({
       onUpdate: (snap) => {
         this.snapshot = snap
+        if (snap.status === 'completed') {
+          const now = Date.now()
+          saveModeResult(snap.mode, snap, now)
+          this.nowTs = now
+          this.cacheMeta = { savedAt: now, remainingMs: RESULT_TTL_MS, expired: false }
+          this.validModes = getValidModes(now)
+        }
       },
       onQuotaSync: () => {
         this.fetchInfo()
       }
     })
+    this.restoreModeFromCache(this.mode)
+    this.cacheCheckTimer = setInterval(() => {
+      this.checkCacheExpiry()
+    }, 30000)
     this.fetchInfo()
     this.connectVitalsSSE()
   },
   beforeUnmount() {
     if (this.sse) {
       this.sse.close()
+    }
+    if (this.cacheCheckTimer) {
+      clearInterval(this.cacheCheckTimer)
     }
     if (this.engine) {
       this.engine.stop(true)
@@ -117,15 +139,47 @@ export default {
       this.lang = this.lang === 'zh' ? 'en' : 'zh'
       localStorage.setItem('sun_lg_lang', this.lang)
     },
+    restoreModeFromCache(targetMode) {
+      const now = Date.now()
+      this.nowTs = now
+      const loaded = loadModeResult(targetMode, now)
+      this.validModes = getValidModes(now)
+      if (!this.engine) return
+
+      if (loaded.snapshot) {
+        this.engine.restoreSnapshot(targetMode, loaded.snapshot)
+        this.cacheMeta = {
+          savedAt: loaded.savedAt,
+          remainingMs: loaded.remainingMs,
+          expired: false
+        }
+      } else {
+        this.engine.reset(targetMode)
+        this.cacheMeta = loaded.expired
+          ? { savedAt: null, remainingMs: 0, expired: true }
+          : null
+      }
+    },
+    checkCacheExpiry() {
+      const now = Date.now()
+      this.nowTs = now
+      this.validModes = getValidModes(now)
+      if (
+        this.snapshot.status === 'completed' &&
+        this.cacheMeta?.savedAt &&
+        now - this.cacheMeta.savedAt > RESULT_TTL_MS
+      ) {
+        this.restoreModeFromCache(this.mode)
+      }
+    },
     selectMode(nextMode) {
       if (this.snapshot.status === 'running') return
       this.mode = nextMode
-      if (this.engine) {
-        this.engine.reset(nextMode)
-      }
+      this.restoreModeFromCache(nextMode)
     },
     startTest() {
       if (!this.engine) return
+      this.cacheMeta = null
       this.engine.run(this.mode, this.token)
     },
     stopTest() {

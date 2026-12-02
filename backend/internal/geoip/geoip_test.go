@@ -3,6 +3,7 @@ package geoip
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,54 @@ func TestBuiltinPrefixAndCarrierDetection(t *testing.T) {
 	priv, ok := res["10.0.0.5"]
 	if !ok || !priv.IsPrivate {
 		t.Fatalf("expected private IP flag: %+v", priv)
+	}
+}
+
+func TestCymruQueryName(t *testing.T) {
+	v4 := buildCymruQueryName(net.ParseIP("59.43.130.1"))
+	if v4 != "1.130.43.59.origin.asn.cymru.com" {
+		t.Fatalf("unexpected v4 query: %s", v4)
+	}
+	v6 := buildCymruQueryName(net.ParseIP("2400:3200::1"))
+	if !strings.HasSuffix(v6, ".origin6.asn.cymru.com") {
+		t.Fatalf("unexpected v6 query: %s", v6)
+	}
+}
+
+func TestClassifyRoute(t *testing.T) {
+	// 1. Pure CN2 GIA
+	primary, _ := ClassifyRoute([]RouteHopInput{
+		{Hop: 1, IP: "10.0.0.1", IsPrivate: true},
+		{Hop: 2, IP: "59.43.130.1", ASN: "AS4809", CarrierTag: "电信 CN2"},
+		{Hop: 3, IP: "59.43.244.1", ASN: "AS4809", CarrierTag: "电信 CN2"},
+	}, "zh")
+	if primary == nil || primary.Code != "CN2_GIA" {
+		t.Fatalf("expected CN2_GIA, got %+v", primary)
+	}
+
+	// 2. CN2 GT (202.97 before 59.43)
+	primaryGT, _ := ClassifyRoute([]RouteHopInput{
+		{Hop: 1, IP: "202.97.33.1", ASN: "AS4134", CarrierTag: "电信 163"},
+		{Hop: 2, IP: "59.43.130.1", ASN: "AS4809", CarrierTag: "电信 CN2"},
+	}, "zh")
+	if primaryGT == nil || primaryGT.Code != "CN2_GT" {
+		t.Fatalf("expected CN2_GT, got %+v", primaryGT)
+	}
+
+	// 3. CMIN2
+	primaryCMIN2, _ := ClassifyRoute([]RouteHopInput{
+		{Hop: 1, IP: "223.120.19.1", ASN: "AS58807", CarrierTag: "移动 CMIN2"},
+	}, "zh")
+	if primaryCMIN2 == nil || primaryCMIN2.Code != "CM_CMIN2" {
+		t.Fatalf("expected CM_CMIN2, got %+v", primaryCMIN2)
+	}
+
+	// 4. Unicom 9929
+	primary9929, _ := ClassifyRoute([]RouteHopInput{
+		{Hop: 1, IP: "218.105.2.1", ASN: "AS9929", CarrierTag: "联通 9929"},
+		{Hop: 2, IP: "219.158.3.1", ASN: "AS4837", CarrierTag: "联通 4837"},
+	}, "zh")
+	if primary9929 == nil || primary9929.Code != "CU_9929" {
+		t.Fatalf("expected CU_9929, got %+v", primary9929)
 	}
 }

@@ -162,19 +162,19 @@
       <span>{{ errorMsg }}</span>
     </div>
 
-    <!-- Loading Shimmer -->
-    <div v-if="loading" class="glass-subcard space-y-3 p-5">
+    <!-- Initial Loading Banner (until first hop streams in) -->
+    <div v-if="loading && (!traceResult || !traceResult.hops?.length)" class="glass-subcard space-y-3 p-5">
       <div class="flex items-center gap-2.5 text-xs font-medium text-sky-600 dark:text-sky-300">
         <Loader2 class="h-4 w-4 animate-spin" />
         <span>{{ tr('traceProbingHint') }}</span>
       </div>
       <div class="space-y-2">
-        <div v-for="n in 4" :key="n" class="h-8 animate-pulse rounded-xl bg-slate-900/5 dark:bg-white/5"></div>
+        <div v-for="n in 3" :key="n" class="h-8 animate-pulse rounded-xl bg-slate-900/5 dark:bg-white/5"></div>
       </div>
     </div>
 
-    <!-- Trace Result Panel -->
-    <template v-else-if="traceResult && traceResult.hops?.length">
+    <!-- Live & Completed Trace Result Panel -->
+    <template v-if="traceResult && traceResult.hops?.length">
       <!-- Fallback Notice -->
       <div
         v-if="traceResult.engine_used === 'mtr_fallback'"
@@ -183,7 +183,7 @@
         {{ tr('traceFallbackNote') }}
       </div>
 
-      <!-- Summary Strip + Country Path Breadcrumb -->
+      <!-- Summary Strip + Route Line Grade + Country Path -->
       <div class="glass-subcard flex flex-col gap-3 p-4">
         <div class="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4 tabular-nums">
           <div>
@@ -206,8 +206,16 @@
           </div>
           <div>
             <div class="text-[11px] text-slate-500 dark:text-slate-400">{{ tr('traceSummaryReach') }}</div>
-            <div class="mt-0.5">
+            <div class="mt-0.5 flex items-center gap-2">
               <span
+                v-if="loading"
+                class="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-300"
+              >
+                <span class="h-1.5 w-1.5 animate-ping rounded-full bg-sky-500"></span>
+                {{ tr('traceLiveStreaming') }}
+              </span>
+              <span
+                v-else
                 class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                 :class="
                   traceResult.summary.reached
@@ -224,6 +232,40 @@
             <div class="mt-0.5 font-semibold text-sky-600 dark:text-sky-300">
               {{ traceResult.summary.end_avg_ms > 0 ? traceResult.summary.end_avg_ms.toFixed(1) + ' ms' : '--' }}
             </div>
+          </div>
+        </div>
+
+        <!-- Route Line Classification Highlight (CN2 GIA / CN2 GT / 163 / 9929 / 4837 / CMIN2 / CMI) -->
+        <div
+          v-if="traceResult.summary.route_line"
+          class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/5 pt-2.5 text-xs dark:border-white/10"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">{{ tr('traceRouteLine') }}:</span>
+            <span
+              class="inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-xs font-bold"
+              :class="lineBadgeClass(traceResult.summary.route_line)"
+            >
+              <Sparkles v-if="traceResult.summary.route_line.tier === 'premium'" class="h-3.5 w-3.5" />
+              <span>{{ traceResult.summary.route_line.label }}</span>
+            </span>
+            <span class="text-[11px] text-slate-600 dark:text-slate-300">
+              {{ traceResult.summary.route_line.description }}
+            </span>
+          </div>
+
+          <div
+            v-if="traceResult.summary.detected_lines && traceResult.summary.detected_lines.length > 1"
+            class="flex flex-wrap items-center gap-1.5"
+          >
+            <span
+              v-for="extraLine in traceResult.summary.detected_lines.slice(1)"
+              :key="extraLine.code"
+              class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+              :class="lineBadgeClass(extraLine)"
+            >
+              {{ extraLine.label }}
+            </span>
           </div>
         </div>
 
@@ -259,20 +301,21 @@
         </div>
       </div>
 
-      <!-- Hop-by-Hop Luminous Table -->
+      <!-- Hop-by-Hop Luminous Live Table -->
       <div class="glass-subcard overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full min-w-[740px] text-left text-xs">
+          <table class="w-full min-w-[780px] text-left text-xs">
             <thead>
               <tr class="border-b border-slate-900/5 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
                 <th class="px-3.5 py-2.5 font-medium">{{ tr('traceColHop') }}</th>
                 <th class="px-3.5 py-2.5 font-medium">{{ tr('traceColHost') }}</th>
                 <th class="px-3.5 py-2.5 font-medium">{{ tr('traceColIsp') }}</th>
+                <th class="px-2.5 py-2.5 font-medium text-right">{{ tr('traceColSent') }}</th>
                 <th class="px-3 py-2.5 font-medium text-right">{{ tr('traceColLoss') }}</th>
-                <th class="px-3.5 py-2.5 font-medium text-right">{{ tr('traceColLast') }}</th>
-                <th class="px-3.5 py-2.5 font-medium text-right">{{ tr('traceColAvg') }}</th>
-                <th class="px-3.5 py-2.5 font-medium text-right">{{ tr('traceColBest') }}</th>
-                <th class="px-3.5 py-2.5 font-medium text-right">{{ tr('traceColWorst') }}</th>
+                <th class="px-3 py-2.5 font-medium text-right">{{ tr('traceColLast') }}</th>
+                <th class="px-3 py-2.5 font-medium text-right">{{ tr('traceColAvg') }}</th>
+                <th class="px-3 py-2.5 font-medium text-right">{{ tr('traceColBest') }}</th>
+                <th class="px-3 py-2.5 font-medium text-right">{{ tr('traceColWorst') }}</th>
                 <th class="px-3.5 py-2.5 font-medium text-right">{{ tr('traceColStdev') }}</th>
               </tr>
             </thead>
@@ -351,25 +394,30 @@
                   <span v-else class="text-slate-400">--</span>
                 </td>
 
+                <!-- Sent -->
+                <td class="px-2.5 py-2.5 text-right text-slate-500 dark:text-slate-400">
+                  {{ hop.sent || 0 }}
+                </td>
+
                 <!-- Loss -->
-                <td class="px-3.5 py-2.5 text-right font-semibold" :class="lossClass(hop.loss)">
+                <td class="px-3 py-2.5 text-right font-semibold" :class="lossClass(hop.loss)">
                   {{ hop.loss.toFixed(1) }}%
                 </td>
 
                 <!-- Last -->
-                <td class="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                <td class="px-3 py-2.5 text-right text-slate-600 dark:text-slate-300">
                   {{ hop.timeout ? '--' : hop.last.toFixed(1) }}
                 </td>
 
                 <!-- Avg + Visual Latency Bar -->
-                <td class="px-3.5 py-2.5 text-right">
-                  <template v-if="!hop.timeout">
+                <td class="px-3 py-2.5 text-right">
+                  <template v-if="!hop.timeout && hop.avg > 0">
                     <div class="font-semibold text-slate-800 dark:text-slate-100">
                       {{ hop.avg.toFixed(1) }} <span class="text-[10px] font-normal text-slate-400">ms</span>
                     </div>
                     <div class="mt-1 ml-auto h-1 w-16 overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
                       <div
-                        class="h-full rounded-full bg-gradient-to-r from-sky-400 to-orange-400"
+                        class="h-full rounded-full bg-gradient-to-r from-sky-400 to-orange-400 transition-all duration-200"
                         :style="{ width: rttBarWidth(hop.avg) }"
                       ></div>
                     </div>
@@ -378,13 +426,13 @@
                 </td>
 
                 <!-- Best -->
-                <td class="px-3.5 py-2.5 text-right text-emerald-600 dark:text-emerald-400">
-                  {{ hop.timeout ? '--' : hop.best.toFixed(1) }}
+                <td class="px-3 py-2.5 text-right text-emerald-600 dark:text-emerald-400">
+                  {{ hop.timeout || hop.best <= 0 ? '--' : hop.best.toFixed(1) }}
                 </td>
 
                 <!-- Worst -->
-                <td class="px-3.5 py-2.5 text-right text-orange-600 dark:text-orange-400">
-                  {{ hop.timeout ? '--' : hop.worst.toFixed(1) }}
+                <td class="px-3 py-2.5 text-right text-orange-600 dark:text-orange-400">
+                  {{ hop.timeout || hop.worst <= 0 ? '--' : hop.worst.toFixed(1) }}
                 </td>
 
                 <!-- StDev -->
@@ -400,7 +448,7 @@
 
     <!-- Empty State -->
     <div
-      v-else
+      v-else-if="!loading"
       class="glass-subcard flex items-center gap-3 px-4 py-4 text-xs text-slate-500 dark:text-slate-400"
     >
       <Compass class="h-5 w-5 shrink-0 text-sky-500" />
@@ -421,14 +469,16 @@ import {
   Copy,
   Check,
   Compass,
+  Sparkles,
   X
 } from 'lucide-vue-next'
 import {
   countryCodeToFlag,
   formatHopLocation,
   carrierBadgeClass,
+  routeLineBadgeClass,
   lossToneClass,
-  runRouteTrace
+  streamRouteTrace
 } from '../utils/traceClient.js'
 import { t } from '../utils/i18n.js'
 
@@ -457,6 +507,7 @@ export default {
     Copy,
     Check,
     Compass,
+    Sparkles,
     X
   },
   props: {
@@ -490,7 +541,7 @@ export default {
     },
     maxHopAvg() {
       if (!this.traceResult?.hops?.length) return 100
-      const vals = this.traceResult.hops.filter((h) => !h.timeout).map((h) => h.avg)
+      const vals = this.traceResult.hops.filter((h) => !h.timeout && h.avg > 0).map((h) => h.avg)
       return Math.max(...vals, 10)
     }
   },
@@ -509,6 +560,9 @@ export default {
     },
     badgeClass(tag) {
       return carrierBadgeClass(tag)
+    },
+    lineBadgeClass(line) {
+      return routeLineBadgeClass(line)
     },
     lossClass(loss) {
       return lossToneClass(loss)
@@ -541,12 +595,22 @@ export default {
     async executeTrace() {
       this.cancelTrace()
       this.errorMsg = ''
+      this.traceResult = null
       this.loading = true
       const ctrl = new AbortController()
       this.abortController = ctrl
 
+      const meta = {
+        target_ip: '',
+        resolved_from: '',
+        tool: this.tool,
+        proto: this.proto,
+        port: this.port || 443,
+        engine_used: this.tool
+      }
+
       try {
-        const res = await runRouteTrace({
+        await streamRouteTrace({
           target: this.allowCustomTarget ? this.targetInput : '',
           tool: this.tool,
           proto: this.proto,
@@ -554,14 +618,34 @@ export default {
           cycles: 5,
           lang: this.lang,
           token: this.token,
-          signal: ctrl.signal
+          signal: ctrl.signal,
+          onStart: (info) => {
+            meta.target_ip = info.target_ip || ''
+            meta.resolved_from = info.resolved_from || ''
+            meta.tool = info.tool || meta.tool
+            meta.proto = info.proto || meta.proto
+            meta.port = info.port || meta.port
+            this.traceResult = {
+              ...meta,
+              hops: [],
+              summary: { total_hops: 0, reached: false, end_avg_ms: 0 }
+            }
+          },
+          onUpdate: (patch) => {
+            this.traceResult = {
+              ...meta,
+              engine_used: patch.engine_used || meta.engine_used,
+              hops: patch.hops || [],
+              summary: patch.summary || { total_hops: 0, reached: false, end_avg_ms: 0 }
+            }
+          },
+          onDone: (finalRes) => {
+            this.traceResult = finalRes
+          },
+          onError: (msg) => {
+            this.errorMsg = msg
+          }
         })
-        if (!res.ok) {
-          this.errorMsg = res.message || '路由追踪失败'
-          this.traceResult = null
-        } else {
-          this.traceResult = res
-        }
       } catch (err) {
         if (err?.name !== 'AbortError') {
           this.errorMsg = err?.message || '路由追踪请求失败'

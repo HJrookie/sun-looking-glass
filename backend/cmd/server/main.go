@@ -66,6 +66,7 @@ func main() {
 	mux.HandleFunc("POST /api/upload", stHandler.HandleUpload)
 	mux.HandleFunc("GET /api/mtr", mtrHandler.HandleMTR)
 	mux.HandleFunc("GET /api/trace", mtrHandler.HandleTrace)
+	mux.HandleFunc("GET /api/trace/stream", mtrHandler.HandleTraceStream)
 	mux.HandleFunc("GET /files/{name}", stHandler.HandleStaticFile)
 
 	distFS, err := fs.Sub(web.DistFS, "dist")

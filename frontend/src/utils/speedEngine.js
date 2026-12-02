@@ -282,6 +282,22 @@ export class SpeedTestEngine {
     this.emit()
   }
 
+  restoreSnapshot(mode, cachedSnapshot) {
+    this.stop(true)
+    const base = createInitialSnapshot(mode)
+    if (cachedSnapshot && cachedSnapshot.status === 'completed') {
+      this.snapshot = {
+        ...base,
+        ...cachedSnapshot,
+        mode,
+        results: { ...base.results, ...(cachedSnapshot.results || {}) }
+      }
+    } else {
+      this.snapshot = base
+    }
+    this.emit()
+  }
+
   stop(silent = false) {
     if (this.abortController) {
       this.abortController.abort()

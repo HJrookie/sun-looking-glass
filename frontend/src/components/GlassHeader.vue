@@ -1,5 +1,5 @@
 <template>
-  <header class="glass-card flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+  <header class="glass-card flex flex-wrap items-center justify-between gap-4 px-5 py-2">
     <!-- Brand -->
     <div class="flex items-center gap-3.5">
       <div class="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-400 via-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/30">
