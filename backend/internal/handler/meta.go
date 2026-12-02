@@ -1,0 +1,172 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"sun-looking-glass/internal/config"
+	"sun-looking-glass/internal/middleware"
+	"sun-looking-glass/internal/sysinfo"
+)
+
+type MetaHandler struct {
+	cfg       *config.Config
+	guard     *middleware.Guard
+	collector *sysinfo.Collector
+}
+
+func NewMetaHandler(cfg *config.Config, guard *middleware.Guard, collector *sysinfo.Collector) *MetaHandler {
+	return &MetaHandler{
+		cfg:       cfg,
+		guard:     guard,
+		collector: collector,
+	}
+}
+
+func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
+	clientIP := h.guard.ClientIP(r)
+	ipVersion := "IPv4"
+	if parsed := net.ParseIP(clientIP); parsed != nil && parsed.To4() == nil {
+		ipVersion = "IPv6"
+	}
+
+	proto := r.Proto
+	if forwardedProto := strings.TrimSpace(r.Header.Get("X-Server-Protocol")); forwardedProto != "" {
+		proto = forwardedProto
+	}
+
+	token := h.guard.ExtractToken(r)
+	tokenValid := false
+	if token != "" {
+		tokenValid, _ = h.guard.ValidateToken(token, false)
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true,
+		"node": map[string]any{
+			"name":          h.cfg.Node.Name,
+			"location":      h.cfg.Node.Location,
+			"provider":      h.cfg.Node.Provider,
+			"ipv4_endpoint": h.cfg.Node.IPv4Endpoint,
+			"ipv6_endpoint": h.cfg.Node.IPv6Endpoint,
+			"h3_endpoint":   h.cfg.Node.H3Endpoint,
+		},
+		"visitor": map[string]any{
+			"ip":         clientIP,
+			"ip_version": ipVersion,
+			"protocol":   proto,
+		},
+		"security": map[string]any{
+			"private_token_only": h.cfg.Security.PrivateTokenOnly,
+			"token_valid":        tokenValid,
+		},
+		"quota":  h.guard.QuotaStatus(clientIP),
+		"vitals": h.collector.Latest(),
+	})
+}
+
+func (h *MetaHandler) HandleStartSession(w http.ResponseWriter, r *http.Request) {
+	ip, _, ok := h.guard.CheckAccess(w, r, false)
+	if !ok {
+		return
+	}
+	token := h.guard.ExtractToken(r)
+	if token != "" {
+		valid, reason := h.guard.ValidateToken(token, true)
+		if !valid && h.cfg.Security.PrivateTokenOnly {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":      false,
+				"error":   reason,
+				"message": "分享 Token 无效、已过期或已达最大使用次数",
+			})
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":    true,
+		"quota": h.guard.QuotaStatus(ip),
+	})
+}
+
+func (h *MetaHandler) HandleVitalsSSE(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	send := func() bool {
+		payload, _ := json.Marshal(h.collector.Latest())
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	if !send() {
+		return
+	}
+
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if !send() {
+				return
+			}
+		}
+	}
+}
+
+func (h *MetaHandler) HandleCreateToken(w http.ResponseWriter, r *http.Request) {
+	secret := strings.TrimSpace(r.Header.Get("X-Admin-Secret"))
+	if h.cfg.Security.AdminSecret == "" || secret != h.cfg.Security.AdminSecret {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      false,
+			"error":   "unauthorized",
+			"message": "管理员密钥不正确",
+		})
+		return
+	}
+
+	var req struct {
+		TTLMinutes int    `json:"ttl_minutes"`
+		MaxUses    int    `json:"max_uses"`
+		Note       string `json:"note"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	token, err := h.guard.CreateShareToken(req.TTLMinutes, req.MaxUses, req.Note)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":    true,
+		"token": token,
+	})
+}

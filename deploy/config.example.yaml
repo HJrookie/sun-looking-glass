@@ -1,0 +1,29 @@
+server:
+  listen: "127.0.0.1:8080"
+  trusted_proxies:
+    - "127.0.0.1"
+    - "::1"
+  data_dir: "./data"
+
+node:
+  name: "Sun VPS Node"
+  location: "San Jose, US"
+  provider: "Sun Cloud"
+  # 可选：如果你在 Nginx 上配置了专门的 IPv4 / IPv6 / HTTP3 子域名，填入后前端会自动激活双栈与协议对比按钮
+  ipv4_endpoint: ""
+  ipv6_endpoint: ""
+  h3_endpoint: ""
+
+security:
+  # 每日全站测速总流量熔断上限（GB），0 表示不限制
+  daily_traffic_gb: 100
+  # 单 IP 每小时允许消耗的最大测速流量（GB），0 表示不限制
+  per_ip_hourly_gb: 5
+  # 单 IP 允许的最大并发连接数（8线程下载 + WS Ping 需要一定并发，建议 >= 12）
+  max_concurrent_per_ip: 16
+  # 单 IP 每小时允许运行回程 MTR 的次数
+  mtr_per_hour: 10
+  # 是否开启私密模式（true 时访客必须携带有效分享 Token 才能测速）
+  private_token_only: false
+  # 管理员密钥（用于调用接口生成临时分享 Token，请务必修改）
+  admin_secret: "sun-admin-secret-change-me"
