@@ -21,8 +21,12 @@ security:
   per_ip_hourly_gb: 5
   # 单 IP 允许的最大并发连接数（8线程下载 + WS Ping 需要一定并发，建议 >= 12）
   max_concurrent_per_ip: 16
-  # 单 IP 每小时允许运行回程 MTR 的次数
+  # 单 IP 每小时允许运行 MTR / Traceroute 的次数
   mtr_per_hour: 10
+  # 是否允许访客手动输入任意公网 IP / 域名执行追踪（自动屏蔽内网/回环 IP 防 SSRF）
+  allow_custom_target: true
+  # 是否启用节点 IP 国家/城市/ASN 在线聚合查询（内置缓存与骨干网前缀识别）
+  enable_geoip: true
   # 是否开启私密模式（true 时访客必须携带有效分享 Token 才能测速）
   private_token_only: false
   # 管理员密钥（用于调用接口生成临时分享 Token，请务必修改）

@@ -63,8 +63,9 @@ func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
 			"protocol":   proto,
 		},
 		"security": map[string]any{
-			"private_token_only": h.cfg.Security.PrivateTokenOnly,
-			"token_valid":        tokenValid,
+			"private_token_only":  h.cfg.Security.PrivateTokenOnly,
+			"token_valid":         tokenValid,
+			"allow_custom_target": h.cfg.Security.AllowCustomTarget,
 		},
 		"quota":  h.guard.QuotaStatus(clientIP),
 		"vitals": h.collector.Latest(),

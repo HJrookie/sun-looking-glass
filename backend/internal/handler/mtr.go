@@ -6,26 +6,41 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
+	"sun-looking-glass/internal/config"
+	"sun-looking-glass/internal/geoip"
 	"sun-looking-glass/internal/middleware"
 )
 
 type MTRHandler struct {
+	cfg   *config.Config
 	guard *middleware.Guard
+	geo   *geoip.Resolver
 	sem   chan struct{}
 }
 
-func NewMTRHandler(guard *middleware.Guard) *MTRHandler {
+func NewMTRHandler(cfg *config.Config, guard *middleware.Guard, geo *geoip.Resolver) *MTRHandler {
 	return &MTRHandler{
+		cfg:   cfg,
 		guard: guard,
-		sem:   make(chan struct{}, 2), // 最多允许 2 个并发 MTR 进程
+		geo:   geo,
+		sem:   make(chan struct{}, 2), // 最多允许 2 个并发路由诊断进程
 	}
 }
 
+// HandleMTR keeps backward compatibility for GET /api/mtr.
 func (h *MTRHandler) HandleMTR(w http.ResponseWriter, r *http.Request) {
-	ip, _, ok := h.guard.CheckAccess(w, r, false)
+	h.HandleTrace(w, r)
+}
+
+// HandleTrace serves GET /api/trace supporting mtr (ICMP/TCP/UDP) and traceroute (ICMP/TCP/UDP)
+// for either the visitor's own public IP or a validated user-supplied public target.
+func (h *MTRHandler) HandleTrace(w http.ResponseWriter, r *http.Request) {
+	clientIP, _, ok := h.guard.CheckAccess(w, r, false)
 	if !ok {
 		return
 	}
@@ -33,36 +48,54 @@ func (h *MTRHandler) HandleMTR(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 
-	parsed := net.ParseIP(ip)
-	if parsed == nil || parsed.IsLoopback() || parsed.IsPrivate() || parsed.IsLinkLocalUnicast() || parsed.IsMulticast() {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        false,
-			"available": false,
-			"target_ip": ip,
-			"message":   "检测到内网/回环 IP（" + ip + "），本地开发环境无法执行公网回程追踪；部署到公网 VPS 后会自动追踪访客真实公网 IP。",
-		})
+	q := r.URL.Query()
+	tool := strings.ToLower(strings.TrimSpace(q.Get("tool")))
+	if tool != "traceroute" {
+		tool = "mtr"
+	}
+
+	proto := strings.ToLower(strings.TrimSpace(q.Get("proto")))
+	if proto != "tcp" && proto != "udp" {
+		proto = "icmp"
+	}
+
+	port := 443
+	if rawPort := strings.TrimSpace(q.Get("port")); rawPort != "" {
+		if p, err := strconv.Atoi(rawPort); err == nil && p >= 1 && p <= 65535 {
+			port = p
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+			writeTraceError(w, "invalid_port", "", "端口号必须在 1 ~ 65535 之间。")
+			return
+		}
+	}
+
+	cycles := 5
+	if rawCycles := strings.TrimSpace(q.Get("cycles")); rawCycles != "" {
+		if c, err := strconv.Atoi(rawCycles); err == nil && c >= 1 && c <= 10 {
+			cycles = c
+		}
+	}
+
+	lang := strings.ToLower(strings.TrimSpace(q.Get("lang")))
+	if lang != "en" {
+		lang = "zh"
+	}
+
+	rawTarget := q.Get("target")
+	allowCustom := h.cfg == nil || h.cfg.Security.AllowCustomTarget
+	targetIP, resolvedFrom, errCode, errMsg := ResolvePublicTarget(r.Context(), rawTarget, clientIP, allowCustom)
+	if errCode != "" {
+		if errCode == "invalid_target" || errCode == "private_target_forbidden" || errCode == "custom_target_disabled" {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		writeTraceError(w, errCode, rawTarget, errMsg)
 		return
 	}
 
-	if !h.guard.AllowMTR(ip) {
+	if !h.guard.AllowMTR(clientIP) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        false,
-			"available": true,
-			"target_ip": ip,
-			"message":   "您本小时的回程路由追踪次数已达上限，请稍后再试。",
-		})
-		return
-	}
-
-	mtrPath, err := exec.LookPath("mtr")
-	if err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        false,
-			"available": false,
-			"target_ip": ip,
-			"message":   "服务器未安装 mtr 工具（Linux 请安装 mtr-tiny 或 mtr）。",
-		})
+		writeTraceError(w, "rate_limited", targetIP, "您本小时的路由诊断次数已达上限，请稍后再试。")
 		return
 	}
 
@@ -71,47 +104,147 @@ func (h *MTRHandler) HandleMTR(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-h.sem }()
 	case <-time.After(3 * time.Second):
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        false,
-			"available": true,
-			"target_ip": ip,
-			"message":   "当前回程诊断队列繁忙，请几秒后重试。",
-		})
+		writeTraceError(w, "queue_busy", targetIP, "当前路由诊断队列繁忙，请几秒后重试。")
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, mtrPath, "-n", "-r", "-c", "5", "-j", ip)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	var (
+		hops       []TraceHop
+		engineUsed string
+		rawOutput  string
+		execErrMsg string
+	)
+
+	if tool == "traceroute" {
+		hops, engineUsed, rawOutput, execErrMsg = h.runTracerouteWithFallback(ctx, targetIP, proto, port)
+	} else {
+		hops, engineUsed, rawOutput, execErrMsg = h.runMTR(ctx, targetIP, proto, port, cycles)
+	}
+
+	if execErrMsg != "" {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        false,
-			"available": false,
-			"target_ip": ip,
-			"message":   "MTR 执行失败: " + strings.TrimSpace(string(out)),
+			"ok":            false,
+			"available":     false,
+			"tool":          tool,
+			"proto":         proto,
+			"port":          port,
+			"target_ip":     targetIP,
+			"resolved_from": resolvedFrom,
+			"message":       execErrMsg,
 		})
 		return
 	}
 
-	var parsedJSON any
-	if json.Unmarshal(out, &parsedJSON) == nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":        true,
-			"available": true,
-			"target_ip": ip,
-			"format":    "json",
-			"report":    parsedJSON,
-		})
-		return
-	}
+	summary := EnrichHopsWithGeo(ctx, h.geo, hops, targetIP, lang)
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":        true,
-		"available": true,
-		"target_ip": ip,
-		"format":    "text",
-		"raw":       string(out),
+		"ok":            true,
+		"available":     true,
+		"tool":          tool,
+		"engine_used":   engineUsed,
+		"proto":         proto,
+		"port":          port,
+		"target_ip":     targetIP,
+		"resolved_from": resolvedFrom,
+		"hops":          hops,
+		"summary":       summary,
+		"raw":           rawOutput,
+	})
+}
+
+func (h *MTRHandler) runMTR(ctx context.Context, targetIP, proto string, port, cycles int) ([]TraceHop, string, string, string) {
+	mtrPath, err := exec.LookPath("mtr")
+	if err != nil {
+		return nil, "", "", "服务器未安装 mtr 工具（Linux 请安装 mtr-tiny 或 mtr，macOS 可用 brew install mtr）。"
+	}
+
+	args := []string{"-n", "-r", "-c", strconv.Itoa(cycles), "-j"}
+	if parsed := net.ParseIP(targetIP); parsed != nil {
+		if parsed.To4() != nil {
+			args = append(args, "-4")
+		} else {
+			args = append(args, "-6")
+		}
+	}
+	switch proto {
+	case "tcp":
+		args = append(args, "-T", "-P", strconv.Itoa(port))
+	case "udp":
+		args = append(args, "-u")
+	}
+	args = append(args, targetIP)
+
+	cmd := exec.CommandContext(ctx, mtrPath, args...)
+	out, err := cmd.CombinedOutput()
+	outStr := strings.TrimSpace(string(out))
+	if err != nil {
+		if strings.Contains(strings.ToLower(outStr), "permission") || strings.Contains(strings.ToLower(outStr), "not permitted") {
+			return nil, "", outStr, "MTR 权限不足（TCP 模式需要 CAP_NET_RAW / root 或 setuid mtr-packet）：" + outStr
+		}
+		return nil, "", outStr, "MTR 执行失败: " + outStr
+	}
+
+	hops, parseErr := ParseMTRJSON(out)
+	if parseErr != nil {
+		return nil, "", outStr, "MTR 输出解析失败: " + parseErr.Error()
+	}
+	return hops, "mtr", "", ""
+}
+
+func (h *MTRHandler) runTracerouteWithFallback(ctx context.Context, targetIP, proto string, port int) ([]TraceHop, string, string, string) {
+	trPath, err := exec.LookPath("traceroute")
+	if err == nil {
+		args := []string{"-n", "-w", "2", "-q", "2", "-m", "28"}
+		if parsed := net.ParseIP(targetIP); parsed != nil && parsed.To4() == nil {
+			if tr6Path, err6 := exec.LookPath("traceroute6"); err6 == nil && runtime.GOOS == "darwin" {
+				trPath = tr6Path
+			} else {
+				args = append(args, "-6")
+			}
+		}
+		switch proto {
+		case "icmp":
+			args = append(args, "-I")
+		case "tcp":
+			if runtime.GOOS == "darwin" {
+				args = append(args, "-P", "tcp", "-p", strconv.Itoa(port))
+			} else {
+				args = append(args, "-T", "-p", strconv.Itoa(port))
+			}
+		}
+		args = append(args, targetIP)
+
+		cmd := exec.CommandContext(ctx, trPath, args...)
+		out, runErr := cmd.CombinedOutput()
+		outStr := string(out)
+		if runErr == nil {
+			hops := ParseTracerouteText(outStr)
+			if len(hops) > 0 {
+				return hops, "traceroute", outStr, ""
+			}
+		}
+	}
+
+	// Fallback to mtr (-c 2 -j) when traceroute is absent or lacks TCP raw-socket capability
+	hops, _, rawOut, mtrErr := h.runMTR(ctx, targetIP, proto, port, 2)
+	if mtrErr == "" {
+		return hops, "mtr_fallback", rawOut, ""
+	}
+	if err != nil {
+		return nil, "", "", "服务器未安装 traceroute 工具，且 mtr 降级执行失败: " + mtrErr
+	}
+	return nil, "", "", "Traceroute 执行失败: " + mtrErr
+}
+
+func writeTraceError(w http.ResponseWriter, code, target, message string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":        false,
+		"available": false,
+		"error":     code,
+		"target_ip": target,
+		"message":   message,
 	})
 }

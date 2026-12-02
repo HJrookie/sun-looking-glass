@@ -26,6 +26,8 @@ type SecurityConfig struct {
 	PerIPHourlyGB      int64  `yaml:"per_ip_hourly_gb" json:"per_ip_hourly_gb"`
 	MaxConcurrentPerIP int    `yaml:"max_concurrent_per_ip" json:"max_concurrent_per_ip"`
 	MTRPerHour         int    `yaml:"mtr_per_hour" json:"mtr_per_hour"`
+	AllowCustomTarget  bool   `yaml:"allow_custom_target" json:"allow_custom_target"`
+	EnableGeoIP        bool   `yaml:"enable_geoip" json:"enable_geoip"`
 	PrivateTokenOnly   bool   `yaml:"private_token_only" json:"private_token_only"`
 	AdminSecret        string `yaml:"admin_secret" json:"-"`
 }
@@ -53,6 +55,8 @@ func Default() *Config {
 			PerIPHourlyGB:      5,
 			MaxConcurrentPerIP: 16,
 			MTRPerHour:         10,
+			AllowCustomTarget:  true,
+			EnableGeoIP:        true,
 			PrivateTokenOnly:   false,
 			AdminSecret:        "sun-admin-secret-change-me",
 		},

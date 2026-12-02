@@ -45,6 +45,14 @@
           />
         </div>
       </main>
+
+      <!-- Route Diagnostics: MTR / TCP MTR / Traceroute + Hop GeoIP & Country Path -->
+      <RouteTraceCard
+        :visitor-ip="info?.visitor?.ip || ''"
+        :lang="lang"
+        :token="token"
+        :security="info?.security || null"
+      />
     </div>
   </div>
 </template>
@@ -53,6 +61,7 @@
 import GlassHeader from './components/GlassHeader.vue'
 import SpeedHeroCard from './components/SpeedHeroCard.vue'
 import NodeInfoCard from './components/NodeInfoCard.vue'
+import RouteTraceCard from './components/RouteTraceCard.vue'
 import { SpeedTestEngine, createInitialSnapshot } from './utils/speedEngine.js'
 import { extractUrlToken } from './utils/formatters.js'
 
@@ -61,7 +70,8 @@ export default {
   components: {
     GlassHeader,
     SpeedHeroCard,
-    NodeInfoCard
+    NodeInfoCard,
+    RouteTraceCard
   },
   data() {
     return {

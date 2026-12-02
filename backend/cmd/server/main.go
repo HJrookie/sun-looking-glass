@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"sun-looking-glass/internal/config"
+	"sun-looking-glass/internal/geoip"
 	"sun-looking-glass/internal/handler"
 	"sun-looking-glass/internal/middleware"
 	"sun-looking-glass/internal/sysinfo"
@@ -49,7 +50,8 @@ func main() {
 		log.Fatalf("init speedtest handler failed: %v", err)
 	}
 	metaHandler := handler.NewMetaHandler(cfg, guard, collector)
-	mtrHandler := handler.NewMTRHandler(guard)
+	geoResolver := geoip.NewResolver(cfg.Security.EnableGeoIP)
+	mtrHandler := handler.NewMTRHandler(cfg, guard, geoResolver)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", metaHandler.HandleInfo)
@@ -63,6 +65,7 @@ func main() {
 	mux.HandleFunc("GET /api/download", stHandler.HandleDownload)
 	mux.HandleFunc("POST /api/upload", stHandler.HandleUpload)
 	mux.HandleFunc("GET /api/mtr", mtrHandler.HandleMTR)
+	mux.HandleFunc("GET /api/trace", mtrHandler.HandleTrace)
 	mux.HandleFunc("GET /files/{name}", stHandler.HandleStaticFile)
 
 	distFS, err := fs.Sub(web.DistFS, "dist")
