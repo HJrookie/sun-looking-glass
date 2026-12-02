@@ -50,7 +50,7 @@ Cloudflare 原版太“素”，要在保留它**信息密度极高、专业感�
   * 下载用 `fetch` 的 `response.body.getReader()` 按块精确统计实时瞬时速度；上传用 `XMLHttpRequest` 的 `xhr.upload.onprogress` 获取最平滑准确的上传实时曲线。
 
 #### 2. 跨平台兼容（方便你在 macOS 本地开发，Linux 上线）
-* 你当前在 macOS（`/Users/sunpeng/...`）开发，线上则部署在 Linux VPS。
+* 你当前在 macOS（`/Users/sun/...`）开发，线上则部署在 Linux VPS。
 * 获取服务端 CPU、Load、内存、实时网卡流速时，使用 Go 的 **`github.com/shirou/gopsutil/v4`** 库，它可以同时兼容 macOS 和 Linux，本地开发时界面也能看到真实跳动的电脑状态；只有在 Linux 上额外读取 `/proc/stat` 的 `Steal` 字段（邻居抢占率）。
 
 #### 3. 安全护城河（防刷流量 + 防滥用）
@@ -71,7 +71,7 @@ Cloudflare 原版太“素”，要在保留它**信息密度极高、专业感�
 
 ### 三、 推荐项目目录结构
 
-建议在 `/Users/sunpeng/project/project-try/sun-looking-glass` 下采用清晰的 **前后端同仓（Monorepo）** 结构：
+建议在 `/Users/sun/project/project-try/sun-looking-glass` 下采用清晰的 **前后端同仓（Monorepo）** 结构：
 
 ```text
 sun-looking-glass/
@@ -145,6 +145,6 @@ sun-looking-glass/
 
 因为我无法直接操作你本地 Mac 的文件系统，我们可以这样高效协作：
 1. 你确认下前端是否接受 **Vue 3 (Options API) + Vite + Tailwind CSS**（纯正的苹果玻璃光感视觉，几乎零冗余）。
-2. 如果 OK，**我现在就可以直接进入 Milestone 1**：先把项目的**初始化命令**和 **Go 后端完整 MVP 代码 + 配置模板 + Nginx 配置**给到你，你在 `/Users/sunpeng/project/project-try/sun-looking-glass` 跑起来后，紧接着我们一起把 **Vue 3 Options API 的苹果玻璃拟态前端** 写出来！
+2. 如果 OK，**我现在就可以直接进入 Milestone 1**：先把项目的**初始化命令**和 **Go 后端完整 MVP 代码 + 配置模板 + Nginx 配置**给到你，你在 `/Users/sun/project/project-try/sun-looking-glass` 跑起来后，紧接着我们一起把 **Vue 3 Options API 的苹果玻璃拟态前端** 写出来！
 
 要直接开始写 **Milestone 1 的初始化和 Go 后端核心** 吗？如果有任何功能或交互你想调整（比如配色、需要增加/删减某个指标），也可以现在提出！
