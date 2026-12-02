@@ -16,7 +16,7 @@ node:
 
 security:
   # 每日全站测速总流量熔断上限（GB），0 表示不限制
-  daily_traffic_gb: 100
+  daily_traffic_gb: 500
   # 单 IP 每小时允许消耗的最大测速流量（GB），0 表示不限制
   per_ip_hourly_gb: 5
   # 单 IP 允许的最大并发连接数（8线程下载 + WS Ping 需要一定并发，建议 >= 12）
