@@ -11,8 +11,9 @@
 1. **包管理器锁等待与重试**：在 `apt-get` 场景下自动设置 `DEBIAN_FRONTEND=noninteractive`，若系统后台正执行 `unattended-upgrades` 会自动等待释放锁，并对 `apt-get update` 进行最多 3 次重试。
 2. **依赖工具自动安装**：自动检查并安装 `curl`、`wget`、`ca-certificates`、`tar`、`gzip`、`libcap2-bin`、`traceroute`，以及 `mtr-tiny`（不可用时自动回退安装 `mtr`）。
 3. **MTR / TCP 模式权限授权**：自动为 `mtr-packet` 授权 `cap_net_raw+ep`，确保以非 `root` 系统用户（`sunlg`）运行时也能正常执行 **MTR ICMP 与 MTR TCP 模式**。
-4. **程序安装与 SHA256 校验**：自动识别 CPU 架构（`amd64` / `arm64`），下载 GitHub Release 二进制并校对 `checksums.txt`；也支持本地源码编译或本地二进制导入。
-5. **配置初始化与 Systemd 托管**：首次安装自动生成 `/etc/sun-looking-glass/config.yaml`（附带随机 `admin_secret`），升级时保留已有配置；写入并启动 `sun-looking-glass.service`，最后自动调用 `/api/info` 完成健康检查。
+4. **交互式端口分配与防冲突**：安装过程中会提示输入监听端口；若直接回车（或使用 `-y` 非交互模式），会自动检测本机端口占用并随机分配一个 `20000+` 的空闲端口，同时询问是否直接开放公网 IP 访问（默认允许，装完即可通过 `http://VPS_IP:端口` 立即打开）。
+5. **程序安装与 SHA256 校验**：自动识别 CPU 架构（`amd64` / `arm64`），下载 GitHub Release 二进制并校对 `checksums.txt`；也支持本地源码编译或本地二进制导入。
+6. **配置初始化与 Systemd 托管**：首次安装自动生成 `/etc/sun-looking-glass/config.yaml`（附带随机 `admin_secret`），升级时保留已有配置；写入并启动 `sun-looking-glass.service`，最后自动调用 `/api/info` 完成健康检查（若异常会自动打印最近日志方便定位）。
 
 ---
 
@@ -24,26 +25,27 @@
 
 先按照 [第四节](#四-配置-github-actions-ci--自动发版) 将仓库推送到 GitHub 并发布一个 Release Tag（如 `v0.1.0`），然后在 VPS 上执行：
 
-**场景 A：直接通过 `公网IP:8080` 快速试用**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/HJrookie/sun-looking-glass/main/deploy/install.sh -o install.sh
-sudo bash install.sh \
-  --repo HJrookie/sun-looking-glass \
-  --public \
-  --port 8080 \
-  --name "Tokyo Edge Node" \
-  --location "Tokyo, JP"
-```
-
-**场景 B：生产环境（仅监听 `127.0.0.1:8080` 配合 Nginx + HTTPS）**
+**交互式一键安装（推荐，过程中可输入端口或直接回车自动分配 `20000+` 空闲端口）：**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/HJrookie/sun-looking-glass/main/deploy/install.sh -o install.sh
 sudo bash install.sh --repo HJrookie/sun-looking-glass
 ```
 
-> 若 VPS 访问 GitHub 较慢，可追加 `--gh-proxy https://ghfast.top/`（或自建加速前缀），脚本会自动同时对压缩包与 `checksums.txt` 走镜像下载。
+**全自动非交互安装（自动分配 `20000+` 空闲端口并开启公网直连，或指定 `--port` / `--local-only`）：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HJrookie/sun-looking-glass/main/deploy/install.sh -o install.sh
+sudo bash install.sh \
+  --repo HJrookie/sun-looking-glass \
+  --yes \
+  --name "Tokyo Edge Node" \
+  --location "Tokyo, JP"
+```
+
+> * 若需要配合 Nginx 反代仅本地监听，可在交互时输入 `n` 或传入 `--local-only`。
+> * 若已有旧配置想重新配置端口，可附加 `--reconfigure`（会自动备份旧配置）。
+> * 若 VPS 访问 GitHub 较慢，可追加 `--gh-proxy https://ghfast.top/`（或自建加速前缀），脚本会自动同时对压缩包与 `checksums.txt` 走镜像下载。
 
 ---
 
@@ -144,7 +146,19 @@ docker run -d \
 
 ## 六、 常用运维与故障排查
 
-### 1. 服务管理命令
+### 1. 修改端口、监听方式或节点名称
+
+直接编辑 `/etc/sun-looking-glass/config.yaml` 中的 `server.listen` 即可：
+
+```bash
+sudo nano /etc/sun-looking-glass/config.yaml
+# 修改 server.listen：
+#   "0.0.0.0:25678"   -> 允许公网 IP 直接通过 25678 端口访问
+#   "127.0.0.1:25678" -> 仅本地监听（配合 Nginx 反向代理）
+sudo systemctl restart sun-looking-glass
+```
+
+### 2. 服务管理命令
 
 ```bash
 # 查看运行状态
@@ -161,7 +175,7 @@ sudo systemctl restart sun-looking-glass
 sudo bash install.sh --uninstall
 ```
 
-### 2. 排查 MTR TCP 模式或 Traceroute 报错
+### 3. 排查 MTR TCP 模式或 Traceroute 报错
 
 * 确认系统已正确授予 `mtr-packet` 原始套接字权限：
   ```bash

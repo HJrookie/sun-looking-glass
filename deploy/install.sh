@@ -17,8 +17,13 @@ SYS_USER="sunlg"
 REPO="${SUN_LG_REPO:-YOUR_GITHUB_USER/sun-looking-glass}"
 VERSION="${SUN_LG_VERSION:-latest}"
 GH_PROXY="${SUN_LG_GH_PROXY:-}"
-PORT="${SUN_LG_PORT:-8080}"
-LISTEN_HOST="127.0.0.1"
+PORT="${SUN_LG_PORT:-}"
+LISTEN_HOST=""
+PORT_EXPLICIT="false"
+LISTEN_EXPLICIT="false"
+NON_INTERACTIVE="${SUN_LG_YES:-false}"
+RECONFIGURE="false"
+
 NODE_NAME="${SUN_LG_NODE_NAME:-Sun VPS Node}"
 NODE_LOCATION="${SUN_LG_NODE_LOCATION:-Global Edge}"
 NODE_PROVIDER="${SUN_LG_NODE_PROVIDER:-Sun Cloud}"
@@ -64,8 +69,11 @@ Sun Looking Glass 一键安装与升级脚本
   --gh-proxy <url>         GitHub 加速前缀，如 https://ghfast.top/ (可选)
   --local <path>           直接从本地编译好的二进制文件安装
   --from-source            在当前仓库目录中直接编译前端与 Go 后端并安装
-  --port <port>            监听端口 (默认: 8080)
-  --public                 监听 0.0.0.0:<port> 允许公网直接访问 (默认仅监听 127.0.0.1 供 Nginx 反代)
+  --port <port>            直接指定监听端口 [1-65535] (不指定时交互输入或自动随机 20000+ 空闲端口)
+  --public                 监听 0.0.0.0:<port> 允许公网 IP 直接访问
+  --local-only             仅监听 127.0.0.1:<port>（供 Nginx 反向代理使用）
+  --reconfigure            若配置文件已存在，备份后重新生成配置
+  --yes, -y                非交互模式（自动分配 20000+ 空闲端口，默认公网直连）
   --name <name>            节点名称 (首次安装写入 config.yaml)
   --location <loc>         节点位置 (首次安装写入 config.yaml)
   --provider <provider>    服务商名称 (首次安装写入 config.yaml)
@@ -77,18 +85,21 @@ EOF
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --repo)       REPO="${2:-}"; shift 2 ;;
-      --version)    VERSION="${2:-}"; shift 2 ;;
-      --gh-proxy)   GH_PROXY="${2:-}"; shift 2 ;;
-      --local)      LOCAL_BIN="${2:-}"; shift 2 ;;
+      --repo)        REPO="${2:-}"; shift 2 ;;
+      --version)     VERSION="${2:-}"; shift 2 ;;
+      --gh-proxy)    GH_PROXY="${2:-}"; shift 2 ;;
+      --local)       LOCAL_BIN="${2:-}"; shift 2 ;;
       --from-source) FROM_SOURCE="true"; shift ;;
-      --port)       PORT="${2:-8080}"; shift 2 ;;
-      --public)     LISTEN_HOST="0.0.0.0"; shift ;;
-      --name)       NODE_NAME="${2:-}"; shift 2 ;;
-      --location)   NODE_LOCATION="${2:-}"; shift 2 ;;
-      --provider)   NODE_PROVIDER="${2:-}"; shift 2 ;;
-      --uninstall)  UNINSTALL="true"; shift ;;
-      -h|--help)    usage; exit 0 ;;
+      --port)        PORT="${2:-}"; PORT_EXPLICIT="true"; shift 2 ;;
+      --public)      LISTEN_HOST="0.0.0.0"; LISTEN_EXPLICIT="true"; shift ;;
+      --local-only)  LISTEN_HOST="127.0.0.1"; LISTEN_EXPLICIT="true"; shift ;;
+      --reconfigure) RECONFIGURE="true"; shift ;;
+      --yes|-y)      NON_INTERACTIVE="true"; shift ;;
+      --name)        NODE_NAME="${2:-}"; shift 2 ;;
+      --location)    NODE_LOCATION="${2:-}"; shift 2 ;;
+      --provider)    NODE_PROVIDER="${2:-}"; shift 2 ;;
+      --uninstall)   UNINSTALL="true"; shift ;;
+      -h|--help)     usage; exit 0 ;;
       *)
         log_err "未知参数: $1"
         usage
@@ -124,6 +135,135 @@ detect_os() {
   if [[ "${os_name}" != "linux" ]]; then
     log_err "此一键安装脚本用于 Linux VPS 部署，当前系统为: ${os_name}"
     exit 1
+  fi
+}
+
+is_valid_port() {
+  local p="$1"
+  [[ "${p}" =~ ^[0-9]+$ ]] && (( p >= 1 && p <= 65535 ))
+}
+
+is_port_in_use() {
+  local p="$1"
+  if command -v ss >/dev/null 2>&1; then
+    if ss -Htuln 2>/dev/null | grep -qE ":${p}([[:space:]]|$)"; then
+      return 0
+    fi
+    return 1
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    if netstat -tuln 2>/dev/null | grep -qE ":${p}([[:space:]]|$)"; then
+      return 0
+    fi
+    return 1
+  fi
+  # Fallback to /proc/net/tcp & tcp6 hex port scan
+  local hex_port
+  hex_port="$(printf '%04X' "${p}")"
+  if grep -qiE "^[[:space:]]*[0-9]+:[[:space:]]*[0-9A-F]+:${hex_port}[[:space:]]" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+pick_free_port() {
+  local attempt=0
+  local candidate
+  while (( attempt < 60 )); do
+    if command -v shuf >/dev/null 2>&1; then
+      candidate="$(shuf -i 20000-59999 -n 1)"
+    else
+      candidate=$(( 20000 + (RANDOM % 40000) ))
+    fi
+    if ! is_port_in_use "${candidate}"; then
+      echo "${candidate}"
+      return 0
+    fi
+    attempt=$((attempt + 1))
+  done
+  echo "28080"
+}
+
+has_tty() {
+  [[ "${NON_INTERACTIVE}" != "true" && -r /dev/tty && -w /dev/tty ]]
+}
+
+prompt_network_settings() {
+  # If config already exists and user didn't ask to reconfigure, keep existing listen config
+  if [[ -f "${CONF_FILE}" && "${RECONFIGURE}" != "true" ]]; then
+    local existing_listen
+    existing_listen="$(grep -E '^[[:space:]]*listen:' "${CONF_FILE}" | head -n1 | sed -E 's/^[[:space:]]*listen:[[:space:]]*"?([^"#[:space:]]+)"?.*$/\1/' || true)"
+    if [[ -n "${existing_listen}" && "${existing_listen}" == *:* ]]; then
+      PORT="${existing_listen##*:}"
+      LISTEN_HOST="${existing_listen%:*}"
+      LISTEN_HOST="${LISTEN_HOST#[}"
+      LISTEN_HOST="${LISTEN_HOST%]}"
+      [[ -z "${LISTEN_HOST}" ]] && LISTEN_HOST="0.0.0.0"
+      return
+    fi
+  fi
+
+  # 1. Determine Port
+  if [[ "${PORT_EXPLICIT}" == "true" ]]; then
+    if ! is_valid_port "${PORT}"; then
+      log_err "指定的端口号无效: ${PORT}（有效范围 1-65535）"
+      exit 1
+    fi
+    if is_port_in_use "${PORT}"; then
+      log_warn "端口 ${PORT} 当前已被占用，若与现有服务冲突可能会导致启动失败。"
+    fi
+  elif [[ -n "${PORT}" ]] && is_valid_port "${PORT}"; then
+    # From SUN_LG_PORT env
+    :
+  elif has_tty; then
+    echo "" > /dev/tty
+    while true; do
+      local input_port=""
+      printf "${C_CYAN}[配置]${C_RESET} 请输入服务监听端口 [1-65535]（直接回车将自动随机分配一个 20000+ 空闲端口）: " > /dev/tty
+      IFS= read -r input_port < /dev/tty || input_port=""
+      input_port="$(echo "${input_port}" | tr -d '[:space:]')"
+
+      if [[ -z "${input_port}" ]]; then
+        PORT="$(pick_free_port)"
+        log_ok "已自动分配未使用随机端口: ${PORT}"
+        break
+      fi
+
+      if ! is_valid_port "${input_port}"; then
+        log_warn "端口格式无效，请输入 1 ~ 65535 之间的数字，或直接回车自动分配。" > /dev/tty
+        continue
+      fi
+
+      if is_port_in_use "${input_port}"; then
+        log_warn "检测到端口 ${input_port} 已被其他程序占用，请换一个端口（或直接回车随机生成）。" > /dev/tty
+        continue
+      fi
+
+      PORT="${input_port}"
+      break
+    done
+  else
+    PORT="$(pick_free_port)"
+    log_ok "非交互模式：已自动分配未使用随机端口 ${PORT}"
+  fi
+
+  # 2. Determine Listen Host (0.0.0.0 public vs 127.0.0.1 local)
+  if [[ "${LISTEN_EXPLICIT}" == "true" ]]; then
+    return
+  fi
+
+  if has_tty; then
+    local ans=""
+    printf "${C_CYAN}[配置]${C_RESET} 是否允许通过公网 IP 直接访问该端口？[Y/n]（Y=直接访问 http://IP:${PORT}；n=仅本地监听配合 Nginx 反代，默认 Y）: " > /dev/tty
+    IFS= read -r ans < /dev/tty || ans=""
+    ans="$(echo "${ans}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    if [[ "${ans}" == "n" || "${ans}" == "no" ]]; then
+      LISTEN_HOST="127.0.0.1"
+    else
+      LISTEN_HOST="0.0.0.0"
+    fi
+  else
+    LISTEN_HOST="0.0.0.0"
   fi
 }
 
@@ -165,7 +305,6 @@ install_system_deps() {
     retry_cmd 3 apt-get install -y --no-install-recommends \
       curl wget ca-certificates tar gzip libcap2-bin traceroute
 
-    # Prefer mtr-tiny on Debian/Ubuntu, fallback to mtr
     if ! command -v mtr >/dev/null 2>&1; then
       if ! apt-get install -y --no-install-recommends mtr-tiny; then
         apt-get install -y --no-install-recommends mtr
@@ -185,7 +324,6 @@ install_system_deps() {
     exit 1
   fi
 
-  # Verify required CLI tools
   for tool in curl wget mtr traceroute; do
     if command -v "${tool}" >/dev/null 2>&1; then
       log_ok "已就绪命令: ${tool} ($(command -v "${tool}"))"
@@ -194,7 +332,6 @@ install_system_deps() {
     fi
   done
 
-  # Grant CAP_NET_RAW to mtr-packet so non-root service user can run ICMP & TCP MTR
   if command -v setcap >/dev/null 2>&1; then
     local mtr_packet_bin
     mtr_packet_bin="$(command -v mtr-packet || true)"
@@ -217,6 +354,8 @@ ensure_user_and_dirs() {
   fi
 
   mkdir -p "${CONF_DIR}" "${DATA_DIR}"
+  # Ensure unprivileged service user can always traverse /etc/sun-looking-glass regardless of root umask
+  chmod 0755 "${CONF_DIR}"
   chown -R "${SYS_USER}:${SYS_USER}" "${WORK_DIR}"
   chmod 0750 "${WORK_DIR}" "${DATA_DIR}"
 }
@@ -326,10 +465,17 @@ generate_secret() {
   fi
 }
 
-write_config_if_missing() {
-  if [[ -f "${CONF_FILE}" ]]; then
-    log_warn "保留已有配置文件: ${CONF_FILE}"
+write_config() {
+  if [[ -f "${CONF_FILE}" && "${RECONFIGURE}" != "true" ]]; then
+    chmod 0640 "${CONF_FILE}"
+    chown root:"${SYS_USER}" "${CONF_FILE}"
+    log_warn "保留已有配置文件: ${CONF_FILE}（如需重新生成配置，可附加 --reconfigure 参数）"
     return
+  fi
+
+  if [[ -f "${CONF_FILE}" && "${RECONFIGURE}" == "true" ]]; then
+    cp "${CONF_FILE}" "${CONF_FILE}.bak.$(date +%s)"
+    log_info "已备份原配置文件"
   fi
 
   local secret
@@ -362,7 +508,7 @@ security:
 EOF
   chmod 0640 "${CONF_FILE}"
   chown root:"${SYS_USER}" "${CONF_FILE}"
-  log_ok "已生成默认配置: ${CONF_FILE}"
+  log_ok "已写入配置文件: ${CONF_FILE}（监听 ${LISTEN_HOST}:${PORT}）"
 }
 
 setup_systemd() {
@@ -411,14 +557,25 @@ verify_health() {
   local check_url="http://127.0.0.1:${PORT}/api/info"
   local i=1
   while [[ "${i}" -le 10 ]]; do
-    if curl -sf "${check_url}" | grep -q '"ok":true'; then
+    if curl -sf "${check_url}" 2>/dev/null | grep -q '"ok":true'; then
       log_ok "健康检查通过: ${check_url}"
       return
     fi
     sleep 1
     i=$((i + 1))
   done
-  log_warn "健康检查暂未响应，请查看日志: journalctl -u ${SERVICE_NAME} -n 50 --no-pager"
+
+  log_err "健康检查未通过（服务可能启动异常），以下为最近日志:"
+  journalctl -u "${SERVICE_NAME}" -n 20 --no-pager >&2 || true
+}
+
+detect_public_ip() {
+  local ip=""
+  ip="$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 3 https://ifconfig.me 2>/dev/null || true)"
+  if [[ -z "${ip}" ]] && command -v hostname >/dev/null 2>&1; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  echo "${ip:-你的VPS_IP}"
 }
 
 do_uninstall() {
@@ -434,6 +591,8 @@ do_uninstall() {
 }
 
 print_summary() {
+  local pub_ip
+  pub_ip="$(detect_public_ip)"
   echo ""
   echo "=========================================================="
   echo -e "  ${C_GREEN}Sun Looking Glass 部署完成！${C_RESET}"
@@ -442,16 +601,23 @@ print_summary() {
   echo "  配置文件 : ${CONF_FILE}"
   echo "  数据目录 : ${DATA_DIR}"
   echo "  监听地址 : ${LISTEN_HOST}:${PORT}"
+  if [[ "${LISTEN_HOST}" == "0.0.0.0" || "${LISTEN_HOST}" == "::" ]]; then
+    echo -e "  访问地址 : ${C_GREEN}http://${pub_ip}:${PORT}${C_RESET}"
+  else
+    echo "  访问方式 : 仅监听本地 ${LISTEN_HOST}:${PORT}（请通过 Nginx 反向代理访问）"
+  fi
+  echo ""
+  echo "  如何修改端口或访问方式（直接编辑配置文件即可）："
+  echo "    1. 编辑配置 : nano ${CONF_FILE}"
+  echo "       修改 server.listen 字段："
+  echo "         - 允许公网直接访问 : \"0.0.0.0:新端口\""
+  echo "         - 仅本地反代访问   : \"127.0.0.1:新端口\""
+  echo "    2. 重启生效 : systemctl restart ${SERVICE_NAME}"
   echo ""
   echo "  常用运维命令:"
   echo "    查看状态 : systemctl status ${SERVICE_NAME}"
   echo "    查看日志 : journalctl -u ${SERVICE_NAME} -f"
   echo "    重启服务 : systemctl restart ${SERVICE_NAME}"
-  if [[ "${LISTEN_HOST}" == "127.0.0.1" ]]; then
-    echo ""
-    echo "  提示: 当前仅监听本地 127.0.0.1:${PORT}，请配合 Nginx 反向代理对外提供 HTTPS 服务；"
-    echo "        如需直接通过公网 IP:${PORT} 访问，可加 --public 重跑或修改 ${CONF_FILE}。"
-  fi
   echo "=========================================================="
 }
 
@@ -469,8 +635,9 @@ main() {
   arch="$(detect_arch)"
   install_system_deps
   ensure_user_and_dirs
+  prompt_network_settings
   install_binary "${arch}"
-  write_config_if_missing
+  write_config
   setup_systemd
   verify_health
   print_summary
