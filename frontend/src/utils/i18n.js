@@ -6,6 +6,7 @@ export const messages = {
     tx: '出站',
     quotaRemaining: '今日剩余配额',
     quotaUnlimited: '今日配额不限',
+    safeModePill: '安全路由模式 · 已关闭测速',
     toggleTheme: '切换明暗主题',
     toggleLang: 'Switch to English',
 
@@ -159,6 +160,7 @@ export const messages = {
     tx: 'TX',
     quotaRemaining: 'Daily Quota Left',
     quotaUnlimited: 'Unlimited Quota',
+    safeModePill: 'Safe Routing Mode · Speedtest Off',
     toggleTheme: 'Toggle Light / Dark',
     toggleLang: '切换中文',
 

@@ -304,7 +304,7 @@
       <!-- Hop-by-Hop Luminous Live Table -->
       <div class="glass-subcard overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full min-w-[780px] text-left text-xs">
+          <table class="w-full min-w-[680px] text-left text-xs">
             <thead>
               <tr class="border-b border-slate-900/5 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
                 <th class="px-3.5 py-2.5 font-medium">{{ tr('traceColHop') }}</th>

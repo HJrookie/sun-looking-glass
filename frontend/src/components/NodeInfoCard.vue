@@ -138,7 +138,7 @@
           <span class="truncate" :title="locationFullText">{{ locationFullText }}</span>
         </div>
       </div>
-      <div class="glass-subcard px-3.5 py-2.5">
+      <div v-if="info.security?.enable_speedtest !== false" class="glass-subcard px-3.5 py-2.5">
         <div class="flex items-center justify-between">
           <span class="text-slate-500 dark:text-slate-400">{{ tr('dailyQuota') }}</span>
           <span class="font-semibold tabular-nums">

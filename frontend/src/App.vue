@@ -16,14 +16,17 @@
         :is-dark="isDark"
         :lang="lang"
         :is-running="snapshot.status === 'running'"
+        :speedtest-enabled="speedtestEnabled !== false"
         @toggle-theme="toggleTheme"
         @toggle-lang="toggleLang"
       />
 
-      <!-- Hero Grid: Luminous Speed Dashboard (8 cols) + Node Topology & Vitals (4 cols) -->
+      <!-- Standard Mode: SpeedHeroCard (8 cols) + NodeInfoCard (4 cols), then RouteTraceCard below -->
+      <!-- Safe Mode (enable_speedtest=false): RouteTraceCard (8 cols) + NodeInfoCard (4 cols), no speedtest card -->
       <main class="grid items-start gap-5 lg:grid-cols-12">
         <div class="lg:col-span-8">
           <SpeedHeroCard
+            v-if="speedtestEnabled === true"
             :snapshot="snapshot"
             :mode="mode"
             :lang="lang"
@@ -36,6 +39,19 @@
             @start="startTest"
             @stop="stopTest"
           />
+
+          <RouteTraceCard
+            v-else-if="speedtestEnabled === false"
+            :visitor-ip="info?.visitor?.ip || ''"
+            :lang="lang"
+            :token="token"
+            :security="info?.security || null"
+          />
+
+          <div v-else class="glass-card space-y-3 p-6">
+            <div class="h-6 w-48 animate-pulse rounded-xl bg-slate-900/5 dark:bg-white/10"></div>
+            <div class="h-44 animate-pulse rounded-2xl bg-slate-900/5 dark:bg-white/5"></div>
+          </div>
         </div>
 
         <div class="lg:col-span-4">
@@ -49,8 +65,9 @@
         </div>
       </main>
 
-      <!-- Route Diagnostics: MTR / TCP MTR / Traceroute + Hop GeoIP & Country Path -->
+      <!-- Route Diagnostics shown below Hero Grid when Speedtest is enabled -->
       <RouteTraceCard
+        v-if="speedtestEnabled === true"
         :visitor-ip="info?.visitor?.ip || ''"
         :lang="lang"
         :token="token"
@@ -93,6 +110,12 @@ export default {
       validModes: {},
       nowTs: Date.now(),
       cacheCheckTimer: null
+    }
+  },
+  computed: {
+    speedtestEnabled() {
+      if (!this.info) return null
+      return this.info.security?.enable_speedtest !== false
     }
   },
   mounted() {

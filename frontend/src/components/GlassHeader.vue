@@ -50,9 +50,16 @@
         </span>
       </div>
 
-      <!-- Daily Quota Remaining Pill -->
+      <!-- Daily Quota Remaining Pill (or Safe Routing Mode Pill when speedtest disabled) -->
       <div
-        v-if="quota"
+        v-if="!speedtestEnabled"
+        class="glass-pill hidden items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-emerald-600 sm:flex dark:text-emerald-300"
+      >
+        <ShieldCheck class="h-3.5 w-3.5" />
+        <span>{{ tr('safeModePill') }}</span>
+      </div>
+      <div
+        v-else-if="quota"
         class="glass-pill hidden items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium sm:flex tabular-nums"
       >
         <Gauge class="h-3.5 w-3.5" :class="quotaToneClass" />
@@ -84,7 +91,7 @@
 </template>
 
 <script>
-import { Sun, Moon, Gauge, Languages } from 'lucide-vue-next'
+import { Sun, Moon, Gauge, Languages, ShieldCheck } from 'lucide-vue-next'
 import { formatBytes } from '../utils/formatters.js'
 import { t } from '../utils/i18n.js'
 
@@ -94,7 +101,8 @@ export default {
     Sun,
     Moon,
     Gauge,
-    Languages
+    Languages,
+    ShieldCheck
   },
   props: {
     vitals: { type: Object, default: null },
@@ -102,7 +110,8 @@ export default {
     node: { type: Object, default: null },
     isDark: { type: Boolean, default: false },
     lang: { type: String, default: 'zh' },
-    isRunning: { type: Boolean, default: false }
+    isRunning: { type: Boolean, default: false },
+    speedtestEnabled: { type: Boolean, default: true }
   },
   emits: ['toggle-theme', 'toggle-lang'],
   computed: {
