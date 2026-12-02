@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -108,6 +109,18 @@ func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
 			"protocol":   proto,
 		},
 		"security": map[string]any{
+			"enable_speedtest":       h.cfg.Security.EnableSpeedtest,
+			"enable_static_files":    h.cfg.Security.EnableStaticFiles,
+			"endurance_seconds":      h.cfg.Security.EnduranceSeconds,
+			"max_egress_mbps":        h.cfg.Security.MaxEgressMbps,
+			"require_session_ticket": h.cfg.Security.RequireSessionTicket,
+			"turnstile_enabled":      h.guard.TurnstileEnabled(),
+			"turnstile_site_key": func() string {
+				if h.guard.TurnstileEnabled() {
+					return h.cfg.Security.TurnstileSiteKey
+				}
+				return ""
+			}(),
 			"private_token_only":  h.cfg.Security.PrivateTokenOnly,
 			"token_valid":         tokenValid,
 			"allow_custom_target": h.cfg.Security.AllowCustomTarget,
@@ -118,29 +131,55 @@ func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *MetaHandler) HandleStartSession(w http.ResponseWriter, r *http.Request) {
-	ip, _, ok := h.guard.CheckAccess(w, r, false)
+	ip, _, ok := h.guard.CheckAccessWithOpts(w, r, middleware.AccessOptions{
+		Heavy:          false,
+		RequireSession: false,
+		RateLimit:      true,
+	})
 	if !ok {
 		return
 	}
+
+	if !h.cfg.Security.EnableSpeedtest {
+		middleware.WriteJSONError(w, http.StatusForbidden, "speedtest_disabled", "当前节点处于安全 Looking Glass 模式，已禁用大流量带宽测速，仅开放延迟与路由诊断。")
+		return
+	}
+
+	var reqBody struct {
+		TurnstileToken string `json:"cf_turnstile_response"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&reqBody)
+	}
+
 	token := h.guard.ExtractToken(r)
 	if token != "" {
 		valid, reason := h.guard.ValidateToken(token, true)
 		if !valid && h.cfg.Security.PrivateTokenOnly {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":      false,
-				"error":   reason,
-				"message": "分享 Token 无效、已过期或已达最大使用次数",
-			})
+			middleware.WriteJSONError(w, http.StatusForbidden, reason, "分享 Token 无效、已过期或已达最大使用次数")
 			return
 		}
 	}
+
+	if h.guard.TurnstileEnabled() {
+		if ok, errMsg := h.guard.VerifyTurnstile(r.Context(), reqBody.TurnstileToken, ip); !ok {
+			middleware.WriteJSONError(w, http.StatusForbidden, "turnstile_failed", errMsg)
+			return
+		}
+	}
+
+	sid, err := h.guard.IssueSessionTicket(ip)
+	if err != nil {
+		middleware.WriteJSONError(w, http.StatusInternalServerError, "session_error", "无法创建测速会话")
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":    true,
-		"quota": h.guard.QuotaStatus(ip),
+		"ok":         true,
+		"session_id": sid,
+		"quota":      h.guard.QuotaStatus(ip),
 	})
 }
 

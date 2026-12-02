@@ -155,6 +155,15 @@
             :style="{ width: quotaPct + '%' }"
           ></div>
         </div>
+        <div
+          v-if="info.quota.monthly_limit_bytes > 0"
+          class="mt-2.5 flex items-center justify-between border-t border-slate-900/5 pt-2 text-[11px] dark:border-white/10"
+        >
+          <span class="text-slate-500 dark:text-slate-400">{{ tr('monthlyQuota') }}</span>
+          <span class="font-semibold tabular-nums">
+            {{ fmtBytes(info.quota.monthly_used_bytes) }} / {{ fmtBytes(info.quota.monthly_limit_bytes) }}
+          </span>
+        </div>
       </div>
     </div>
 

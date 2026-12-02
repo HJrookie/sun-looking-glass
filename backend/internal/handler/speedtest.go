@@ -89,7 +89,16 @@ func (h *SpeedTestHandler) HandleWSPing(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *SpeedTestHandler) HandleChunk(w http.ResponseWriter, r *http.Request) {
-	ip, release, ok := h.guard.CheckAccess(w, r, false)
+	cfg := h.guard.Config()
+	if !cfg.Security.EnableSpeedtest {
+		middleware.WriteJSONError(w, http.StatusForbidden, "speedtest_disabled", "当前节点已关闭测速接口，仅开放延迟与路由诊断。")
+		return
+	}
+	ip, release, ok := h.guard.CheckAccessWithOpts(w, r, middleware.AccessOptions{
+		Heavy:          false,
+		RequireSession: cfg.Security.RequireSessionTicket,
+		RateLimit:      true,
+	})
 	if !ok {
 		return
 	}
@@ -108,11 +117,21 @@ func (h *SpeedTestHandler) HandleChunk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SpeedTestHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
+	cfg := h.guard.Config()
+	if !cfg.Security.EnableSpeedtest {
+		middleware.WriteJSONError(w, http.StatusForbidden, "speedtest_disabled", "当前节点处于安全模式，已禁用下载测速。")
+		return
+	}
 	ip, release, ok := h.guard.CheckAccess(w, r, true)
 	if !ok {
 		return
 	}
 	defer release()
+
+	maxReqBytes := cfg.Security.MaxDownloadMBPerReq * 1024 * 1024
+	if maxReqBytes <= 0 || maxReqBytes > maxDownBytes {
+		maxReqBytes = maxDownBytes
+	}
 
 	size := int64(defaultDownBytes)
 	if raw := r.URL.Query().Get("bytes"); raw != "" {
@@ -120,20 +139,29 @@ func (h *SpeedTestHandler) HandleDownload(w http.ResponseWriter, r *http.Request
 			size = parsed
 		}
 	}
-	if size > maxDownBytes {
-		size = maxDownBytes
+	if size > maxReqBytes {
+		size = maxReqBytes
 	}
 	h.streamRandom(w, r, ip, size, false, "")
 }
 
 func (h *SpeedTestHandler) HandleStaticFile(w http.ResponseWriter, r *http.Request) {
+	cfg := h.guard.Config()
+	if !cfg.Security.EnableSpeedtest || !cfg.Security.EnableStaticFiles {
+		middleware.WriteJSONError(w, http.StatusForbidden, "static_files_disabled", "当前节点未开放直链大文件下载（防止被恶意刷流量）。")
+		return
+	}
 	name := r.PathValue("name")
 	size, exists := staticFileSizes[name]
 	if !exists {
 		http.NotFound(w, r)
 		return
 	}
-	ip, release, ok := h.guard.CheckAccess(w, r, true)
+	ip, release, ok := h.guard.CheckAccessWithOpts(w, r, middleware.AccessOptions{
+		Heavy:          true,
+		RequireSession: false,
+		RateLimit:      true,
+	})
 	if !ok {
 		return
 	}
@@ -185,6 +213,7 @@ func (h *SpeedTestHandler) streamRandom(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return
 		}
+		h.guard.WaitEgress(r.Context(), int64(n))
 		if canFlush && chunksSinceCheck%4 == 0 {
 			flusher.Flush()
 		}
@@ -196,13 +225,22 @@ func (h *SpeedTestHandler) streamRandom(w http.ResponseWriter, r *http.Request, 
 }
 
 func (h *SpeedTestHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
+	cfg := h.guard.Config()
+	if !cfg.Security.EnableSpeedtest {
+		middleware.WriteJSONError(w, http.StatusForbidden, "speedtest_disabled", "当前节点处于安全模式，已禁用上传测速。")
+		return
+	}
 	ip, release, ok := h.guard.CheckAccess(w, r, true)
 	if !ok {
 		return
 	}
 	defer release()
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	maxUpBytes := cfg.Security.MaxUploadMBPerReq * 1024 * 1024
+	if maxUpBytes <= 0 || maxUpBytes > maxUploadBytes {
+		maxUpBytes = maxUploadBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpBytes)
 	buf := make([]byte, 64*1024)
 	var total int64
 

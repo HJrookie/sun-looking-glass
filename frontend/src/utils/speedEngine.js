@@ -318,21 +318,24 @@ export class SpeedTestEngine {
     }
   }
 
-  async run(mode = 'standard', token = '') {
+  async run(mode = 'standard', token = '', options = {}) {
     this.stop(true)
     const config = TEST_MODES[mode] || TEST_MODES.standard
     this.snapshot = createInitialSnapshot(config.id)
     this.snapshot.status = 'running'
+    this.sessionId = ''
     this.emit()
 
     const ctrl = new AbortController()
     this.abortController = ctrl
     const signal = ctrl.signal
     const cleanToken = (token || '').trim()
+    const turnstileToken = (options?.turnstileToken || '').trim()
+    const enduranceSec = Number(options?.enduranceSeconds) > 0 ? Number(options.enduranceSeconds) : 10
 
     try {
-      // 1. Session admission & quota check
-      await this.startSession(cleanToken, signal)
+      // 1. Session admission, Turnstile check & IP-bound ticket issuance
+      await this.startSession(cleanToken, turnstileToken, signal)
 
       // 2. Establish dedicated WebSocket Ping channel BEFORE heavy bandwidth streams
       this.wsProbe = new WsPingProbe(cleanToken)
@@ -365,7 +368,7 @@ export class SpeedTestEngine {
           await this.runDownloadPhase({
             phase: 'download_single',
             threads: 1,
-            durationMs: config.id === 'compare' ? 6000 : 5000,
+            durationMs: config.id === 'compare' ? 5000 : 4000,
             warmupMs: 450,
             token: cleanToken,
             testStartTime,
@@ -376,7 +379,7 @@ export class SpeedTestEngine {
           await this.runDownloadPhase({
             phase: 'download_multi',
             threads: 6,
-            durationMs: 8000,
+            durationMs: 6000,
             warmupMs: 450,
             token: cleanToken,
             testStartTime,
@@ -387,8 +390,8 @@ export class SpeedTestEngine {
           await this.runDownloadPhase({
             phase: 'download_endurance',
             threads: 6,
-            durationMs: 30000,
-            warmupMs: 600,
+            durationMs: enduranceSec * 1000,
+            warmupMs: 500,
             token: cleanToken,
             testStartTime,
             signal,
@@ -397,7 +400,7 @@ export class SpeedTestEngine {
         } else if (step === 'upload') {
           await this.runUploadPhase({
             threads: 4,
-            durationMs: 8000,
+            durationMs: 6000,
             warmupMs: 500,
             token: cleanToken,
             testStartTime,
@@ -440,11 +443,22 @@ export class SpeedTestEngine {
     }
   }
 
-  async startSession(token, signal) {
-    const headers = token ? { 'X-Sun-Token': token } : {}
+  buildAuthHeaders(token) {
+    const headers = {}
+    if (token) headers['X-Sun-Token'] = token
+    if (this.sessionId) headers['X-Sun-Session'] = this.sessionId
+    return headers
+  }
+
+  async startSession(token, turnstileToken, signal) {
+    const headers = { 'Content-Type': 'application/json' }
+    if (token) headers['X-Sun-Token'] = token
     const res = await fetch('/api/session/start', {
       method: 'POST',
       headers,
+      body: JSON.stringify({
+        cf_turnstile_response: turnstileToken || ''
+      }),
       signal
     })
     let data = null
@@ -454,6 +468,7 @@ export class SpeedTestEngine {
     if (!res.ok || !data?.ok) {
       throw new Error(data?.message || `会话启动失败 (HTTP ${res.status})`)
     }
+    this.sessionId = data.session_id || ''
   }
 
   async parseApiError(res) {
@@ -515,7 +530,7 @@ export class SpeedTestEngine {
 
     const totalProbes = rounds.reduce((acc, r) => acc + r.concurrency, 0)
     let completed = 0
-    const headers = token ? { 'X-Sun-Token': token } : {}
+    const headers = this.buildAuthHeaders(token)
     let sampleId = 0
 
     for (let rIdx = 0; rIdx < rounds.length; rIdx++) {
@@ -574,13 +589,13 @@ export class SpeedTestEngine {
     const onParentAbort = () => phaseAbort.abort()
     signal.addEventListener('abort', onParentAbort, { once: true })
 
-    const headers = token ? { 'X-Sun-Token': token } : {}
-    // Estimate sensible per-request payload size based on previous single-thread speed
+    const headers = this.buildAuthHeaders(token)
+    // Estimate sensible per-request payload size safely under backend max_download_mb_per_req (default 64MB)
     const refMbps = this.snapshot.results.downloadSingle?.sustainedMbps || 80
     const targetChunkBytes = clamp(
-      Math.round(((refMbps / threads) * 1024 * 1024 * 4) / 8),
-      16 * 1024 * 1024,
-      192 * 1024 * 1024
+      Math.round(((refMbps / threads) * 1024 * 1024 * 3) / 8),
+      8 * 1024 * 1024,
+      48 * 1024 * 1024
     )
 
     let totalBytes = 0
@@ -748,9 +763,9 @@ export class SpeedTestEngine {
       this.snapshot.results.downloadSingle?.sustainedMbps ||
       60
     const chunkBytes = clamp(
-      Math.round(((refMbps / threads) * 1024 * 1024 * 3) / 8),
+      Math.round(((refMbps / threads) * 1024 * 1024 * 2.5) / 8),
       2 * 1024 * 1024,
-      24 * 1024 * 1024
+      16 * 1024 * 1024
     )
     const payloadBlob = buildUploadBlob(chunkBytes)
 
@@ -779,6 +794,7 @@ export class SpeedTestEngine {
 
         xhr.open('POST', `/api/upload?t=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, true)
         if (token) xhr.setRequestHeader('X-Sun-Token', token)
+        if (this.sessionId) xhr.setRequestHeader('X-Sun-Session', this.sessionId)
 
         xhr.upload.onprogress = (e) => {
           if (phaseEnded) return

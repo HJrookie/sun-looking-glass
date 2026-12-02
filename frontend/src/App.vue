@@ -177,10 +177,13 @@ export default {
       this.mode = nextMode
       this.restoreModeFromCache(nextMode)
     },
-    startTest() {
+    startTest(turnstileToken = '') {
       if (!this.engine) return
       this.cacheMeta = null
-      this.engine.run(this.mode, this.token)
+      this.engine.run(this.mode, this.token, {
+        turnstileToken,
+        enduranceSeconds: this.info?.security?.endurance_seconds || 10
+      })
     },
     stopTest() {
       if (!this.engine) return

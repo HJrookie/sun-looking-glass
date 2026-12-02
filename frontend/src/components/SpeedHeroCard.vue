@@ -90,8 +90,9 @@
 
         <button
           v-if="!isRunning"
-          @click="$emit('start')"
-          class="sun-cta-btn flex cursor-pointer items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold text-white"
+          :disabled="!speedtestEnabled || (turnstileRequired && !turnstileToken)"
+          @click="onStartClick"
+          class="sun-cta-btn flex cursor-pointer items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Play class="h-4 w-4 fill-current" />
           <span>{{ snapshot.status === 'completed' ? tr('retest') : tr('startTest') }}</span>
@@ -106,6 +107,30 @@
           <span>{{ tr('stopTest') }}</span>
         </button>
       </div>
+    </div>
+
+    <!-- Safe Looking Glass Mode Banner (when heavy speedtest disabled) -->
+    <div
+      v-if="!speedtestEnabled"
+      class="flex items-start gap-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-800 dark:text-emerald-200"
+    >
+      <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+      <div>
+        <div class="font-semibold">{{ tr('speedtestDisabledTitle') }}</div>
+        <p class="mt-0.5 opacity-90">{{ tr('speedtestDisabledDesc') }}</p>
+      </div>
+    </div>
+
+    <!-- Cloudflare Turnstile Bot Verification Widget (when configured by admin) -->
+    <div
+      v-if="speedtestEnabled && turnstileRequired"
+      class="glass-subcard flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+    >
+      <div class="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+        <ShieldCheck class="h-4 w-4 shrink-0 text-sky-500" />
+        <span>{{ tr('turnstileNotice') }}</span>
+      </div>
+      <div ref="turnstileMount" class="min-h-[65px]"></div>
     </div>
 
     <!-- Private Token Notice / Error Alert / Cache Validity Pill -->
@@ -384,7 +409,8 @@ import {
   AlertTriangle,
   KeyRound,
   Info,
-  Clock
+  Clock,
+  ShieldCheck
 } from 'lucide-vue-next'
 import TelemetryChart from './TelemetryChart.vue'
 import TtfbBreakdownPanel from './TtfbBreakdownPanel.vue'
@@ -422,6 +448,7 @@ export default {
     KeyRound,
     Info,
     Clock,
+    ShieldCheck,
     TelemetryChart,
     TtfbBreakdownPanel
   },
@@ -440,7 +467,24 @@ export default {
     return {
       modeOptions: MODE_OPTIONS,
       activeTooltip: null,
-      hoveredTooltip: null
+      hoveredTooltip: null,
+      turnstileToken: '',
+      turnstileWidgetId: null
+    }
+  },
+  watch: {
+    'security.turnstile_site_key': {
+      immediate: true,
+      handler(siteKey) {
+        if (siteKey && this.security?.turnstile_enabled) {
+          this.$nextTick(() => this.initTurnstile())
+        }
+      }
+    },
+    'snapshot.status'(nextStatus, prevStatus) {
+      if (prevStatus === 'running' && nextStatus !== 'running') {
+        this.resetTurnstile()
+      }
     }
   },
   mounted() {
@@ -452,6 +496,12 @@ export default {
   computed: {
     isRunning() {
       return this.snapshot.status === 'running'
+    },
+    speedtestEnabled() {
+      return this.security?.enable_speedtest !== false
+    },
+    turnstileRequired() {
+      return Boolean(this.security?.turnstile_enabled && this.security?.turnstile_site_key)
     },
     results() {
       return this.snapshot.results || {}
@@ -516,6 +566,53 @@ export default {
       this.activeTooltip = null
       this.hoveredTooltip = null
       this.$emit('select-mode', id)
+    },
+    onStartClick() {
+      this.$emit('start', this.turnstileToken)
+    },
+    initTurnstile() {
+      if (!this.turnstileRequired || !this.$refs.turnstileMount) return
+      const renderWidget = () => {
+        if (!window.turnstile || !this.$refs.turnstileMount) return
+        if (this.turnstileWidgetId !== null) return
+        const isDark = document.documentElement.classList.contains('dark')
+        this.turnstileWidgetId = window.turnstile.render(this.$refs.turnstileMount, {
+          sitekey: this.security.turnstile_site_key,
+          action: 'speedtest',
+          theme: isDark ? 'dark' : 'light',
+          callback: (tok) => {
+            this.turnstileToken = tok || ''
+          },
+          'expired-callback': () => {
+            this.turnstileToken = ''
+          },
+          'error-callback': () => {
+            this.turnstileToken = ''
+          }
+        })
+      }
+
+      if (window.turnstile) {
+        renderWidget()
+        return
+      }
+      if (!document.querySelector('script[data-sun-turnstile="1"]')) {
+        const s = document.createElement('script')
+        s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+        s.async = true
+        s.defer = true
+        s.dataset.sunTurnstile = '1'
+        s.onload = () => renderWidget()
+        document.head.appendChild(s)
+      }
+    },
+    resetTurnstile() {
+      this.turnstileToken = ''
+      if (window.turnstile && this.turnstileWidgetId !== null) {
+        try {
+          window.turnstile.reset(this.turnstileWidgetId)
+        } catch {}
+      }
     },
     toggleTooltip(id) {
       this.activeTooltip = this.activeTooltip === id ? null : id

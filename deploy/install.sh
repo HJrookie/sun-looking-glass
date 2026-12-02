@@ -568,14 +568,27 @@ node:
   h3_endpoint: ""
 
 security:
-  daily_traffic_gb: 500
-  per_ip_hourly_gb: 5
-  max_concurrent_per_ip: 16
+  enable_speedtest: true
+  enable_static_files: false
+  daily_traffic_gb: 50
+  monthly_traffic_gb: 300
+  per_ip_hourly_gb: 2
+  max_concurrent_per_ip: 8
+  max_global_concurrent: 24
+  ip_requests_per_minute: 60
+  max_download_mb_per_req: 64
+  max_upload_mb_per_req: 32
+  max_egress_mbps: 0
+  endurance_seconds: 10
+  require_session_ticket: true
   mtr_per_hour: 10
   allow_custom_target: true
   enable_geoip: true
   private_token_only: false
   admin_secret: "${secret}"
+  turnstile_site_key: ""
+  turnstile_secret_key: ""
+  turnstile_hostnames: []
 EOF
   chmod 0640 "${CONF_FILE}"
   chown root:"${SYS_USER}" "${CONF_FILE}"

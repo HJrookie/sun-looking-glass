@@ -1,6 +1,11 @@
 # Sun Looking Glass 生产级 Nginx 反向代理模板
 # 将 lg.example.com 替换为你的实际域名，并配置 HTTPS 证书
 
+# 单 IP 防刷限频与并发控制（建议放在 /etc/nginx/nginx.conf 的 http {} 块或此处顶级作用域）
+limit_req_zone $binary_remote_addr zone=sun_lg_session:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=sun_lg_api:10m rate=60r/m;
+limit_conn_zone $binary_remote_addr zone=sun_lg_conn:10m;
+
 upstream sun_lg_backend {
     server 127.0.0.1:8080;
     keepalive 32;
@@ -10,6 +15,10 @@ server {
     listen 80;
     listen [::]:80;
     server_name lg.example.com;
+
+    # 可选：若仅分享给特定朋友或论坛坛友，可开启 HTTP Basic Auth 密码保护
+    # auth_basic "Sun Looking Glass";
+    # auth_basic_user_file /etc/nginx/.htpasswd;
 
     # 如使用 Certbot / acme.sh 申请证书后，可启用跳转到 HTTPS
     # return 301 https://$host$request_uri;
@@ -24,7 +33,18 @@ server {
         proxy_set_header X-Server-Protocol $server_protocol;
     }
 
+    location = /api/session/start {
+        limit_req zone=sun_lg_session burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://sun_lg_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
     location /api/ws-ping {
+        limit_conn sun_lg_conn 4;
         proxy_pass http://sun_lg_backend;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -50,6 +70,10 @@ server {
     }
 
     location ~ ^/(api|files)/ {
+        limit_conn sun_lg_conn 8;
+        limit_req zone=sun_lg_api burst=30 nodelay;
+        limit_req_status 429;
+
         proxy_pass http://sun_lg_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -63,7 +87,7 @@ server {
         proxy_request_buffering off;
         proxy_cache off;
         gzip off;
-        client_max_body_size 150m;
+        client_max_body_size 40m;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
     }

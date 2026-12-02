@@ -16,19 +16,49 @@ node:
   h3_endpoint: ""
 
 security:
-  # 每日全站测速总流量熔断上限（GB），0 表示不限制
-  daily_traffic_gb: 500
+  # 【推荐公网防刷开关】设为 false 则彻底关闭下载/上传大流量测速，仅保留 Ping 与 MTR / Traceroute 诊断
+  enable_speedtest: true
+  # 是否开放 /files/100MB.bin 等直链文件下载（公开发帖建议保持 false，防脚本直接 wget 刷流量）
+  enable_static_files: false
+
+  # 每日全站测速总流量熔断上限（GB），0 表示不限制（默认 50GB，防止廉价 VPS 当天跑空）
+  daily_traffic_gb: 50
+  # 每月全站测速总流量熔断上限（GB），0 表示不限制（默认 300GB，防止月度账单超额）
+  monthly_traffic_gb: 300
   # 单 IP 每小时允许消耗的最大测速流量（GB），0 表示不限制
-  per_ip_hourly_gb: 5
-  # 单 IP 允许的最大并发连接数（8线程下载 + WS Ping 需要一定并发，建议 >= 12）
-  max_concurrent_per_ip: 16
+  per_ip_hourly_gb: 2
+
+  # 单 IP 最大并发测速连接数（默认 8，足够前端 6 线程测速且防止多线程脚本压垮小鸡）
+  max_concurrent_per_ip: 8
+  # 全站最大并发重流量流数（默认 24，防止多 IP 并发打满整机）
+  max_global_concurrent: 24
+  # 单 IP 每分钟最大测速类 API 请求次数（防 bash/python 循环抓包刷流量）
+  ip_requests_per_minute: 60
+
+  # 单次下载/上传请求体上限（MB），防止恶意传 ?bytes=2GB
+  max_download_mb_per_req: 64
+  max_upload_mb_per_req: 32
+  # 应用层全站出网限速（Mbps），0 表示不限速；例如设 100 可保底防止跑满整机带宽
+  max_egress_mbps: 0
+  # 稳定性长测默认时长（秒，默认 10 秒）
+  endurance_seconds: 10
+  # 是否要求先通过 /api/session/start 获取绑定 IP 的短效签名门票（防 curl 直接抓 /api/download）
+  require_session_ticket: true
+
   # 单 IP 每小时允许运行 MTR / Traceroute 的次数
   mtr_per_hour: 10
   # 是否允许访客手动输入任意公网 IP / 域名执行追踪（自动屏蔽内网/回环 IP 防 SSRF）
   allow_custom_target: true
   # 是否启用节点 IP 国家/城市/ASN 在线聚合查询（内置缓存与骨干网前缀识别）
   enable_geoip: true
+
   # 是否开启私密模式（true 时访客必须携带有效分享 Token 才能测速）
   private_token_only: false
   # 管理员密钥（用于调用接口生成临时分享 Token，请务必修改）
   admin_secret: "sun-admin-secret-change-me"
+
+  # 可选：Cloudflare Turnstile 人机验证（填入 Site Key 与 Secret Key 后，开始测速前必须通过人机验证）
+  turnstile_site_key: ""
+  turnstile_secret_key: ""
+  # 可选：限制允许的前端域名列表（生产环境建议填入域名，留空则不校验 hostname）
+  turnstile_hostnames: []

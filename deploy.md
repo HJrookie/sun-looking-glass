@@ -187,4 +187,27 @@ sudo bash install.sh --uninstall
   sudo setcap cap_net_raw+ep "$(command -v mtr-packet)"
   ```
 * 若自建 systemd unit，请勿添加 `NoNewPrivileges=true`，否则会阻止 `mtr-packet` 使用 `cap_net_raw` / `setuid`。项目自带的 [`deploy/sun-lg.service`](deploy/sun-lg.service) 与 `install.sh` 已规避此问题。
-* 若VPS 防火墙（UFW / firewalld / 云厂商安全组）拦截了直连端口，使用 `--public` 直连模式时请放行对应端口（如 `ufw allow 8080/tcp`）。
+* 若VPS 防火墙（UFW / firewalld / 云厂商安全组）拦截了直连端口，使用公网直连模式时请放行对应端口（如 `ufw allow <端口>/tcp`）。
+
+---
+
+## 七、 公网发帖防刷流量与防黑洞加固指南（必读）
+
+如果在 NodeSeek 等社区公开发布测速地址，尤其是流量有限或无高防的小鸡 VPS，系统默认已开启多层服务端防护，你还可以按需叠加以下加固：
+
+1. **安全 Looking Glass 模式（最省心，推荐公开发帖）**：
+   编辑 `/etc/sun-looking-glass/config.yaml`：
+   ```yaml
+   security:
+     enable_speedtest: false   # 彻底关闭下载/上传大流量接口，仅保留 Ping 与 MTR / Traceroute
+   ```
+   重启后即进入纯路由诊断模式，流量消耗以 KB 计，彻底杜绝刷流量。
+2. **默认内置的防抓包护城河**（无需额外配置已自动生效）：
+   * **绑定 IP 的短效签名会话门票**（`require_session_ticket: true`）：`curl` / Python 脚本直接抓取 `/api/download`、`/api/upload`、`/api/chunk` 会被直接拦截返回 `403`。
+   * **单次请求体积封顶**：下载默认上限 `64MB`、上传默认 `32MB`，稳定性长测默认缩短为 **`10s`**，且默认关闭 `/files/*` 直链文件下载（`enable_static_files: false`）。
+   * **日/月双维度熔断 + 单 IP 限流**：默认 `daily_traffic_gb: 50`、`monthly_traffic_gb: 300`、`per_ip_hourly_gb: 2`、`ip_requests_per_minute: 60`、`max_concurrent_per_ip: 8`、`max_global_concurrent: 24`。
+   * **应用层全站出网限速**：可设置 `max_egress_mbps: 100` 保底限制出网峰值，避免跑满整机带宽。
+3. **Cloudflare Turnstile 人机验证**（推荐开放测速时启用）：
+   在 `/etc/sun-looking-glass/config.yaml` 中填入 `turnstile_site_key` 与 `turnstile_secret_key`（可选填 `turnstile_hostnames`），后端 `/api/session/start` 会在服务端强制调用 Cloudflare `siteverify` 校验通过后才签发测速门票，使自动化刷流量脚本失效。
+4. **Nginx 前置反代 + 隐藏真实 IP**：
+   生产环境建议将 `server.listen` 设为 `127.0.0.1:<端口>` 并配合 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)（已预置 `limit_req` / `limit_conn` 防护），前端套用 Cloudflare CDN 隐藏源站真实 IP 防止被直接打进黑洞。
