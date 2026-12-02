@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sun-looking-glass/internal/config"
+	"sun-looking-glass/internal/geoip"
 	"sun-looking-glass/internal/middleware"
 	"sun-looking-glass/internal/sysinfo"
 )
@@ -17,14 +18,21 @@ type MetaHandler struct {
 	cfg       *config.Config
 	guard     *middleware.Guard
 	collector *sysinfo.Collector
+	nodeProbe *geoip.NodeProbe
 }
 
-func NewMetaHandler(cfg *config.Config, guard *middleware.Guard, collector *sysinfo.Collector) *MetaHandler {
+func NewMetaHandler(cfg *config.Config, guard *middleware.Guard, collector *sysinfo.Collector, nodeProbe *geoip.NodeProbe) *MetaHandler {
 	return &MetaHandler{
 		cfg:       cfg,
 		guard:     guard,
 		collector: collector,
+		nodeProbe: nodeProbe,
 	}
+}
+
+func isPlaceholderNodeValue(val string) bool {
+	v := strings.TrimSpace(val)
+	return v == "" || v == "Global Edge" || v == "Local Dev / San Jose, US" || v == "Sun Cloud"
 }
 
 func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
@@ -45,14 +53,51 @@ func (h *MetaHandler) HandleInfo(w http.ResponseWriter, r *http.Request) {
 		tokenValid, _ = h.guard.ValidateToken(token, false)
 	}
 
+	var detected geoip.SelfNodeInfo
+	if h.nodeProbe != nil {
+		detected = h.nodeProbe.LatestOrWait(900 * time.Millisecond)
+	}
+
+	locZh := strings.TrimSpace(h.cfg.Node.Location)
+	locEn := locZh
+	locInferred := false
+	if isPlaceholderNodeValue(locZh) {
+		locInferred = true
+		if detected.LocationZh != "" {
+			locZh = detected.LocationZh
+			locEn = detected.LocationEn
+			if locEn == "" {
+				locEn = locZh
+			}
+		} else {
+			locZh = "本地 / 未知公网位置"
+			locEn = "Local / Unknown Location"
+		}
+	}
+
+	provider := strings.TrimSpace(h.cfg.Node.Provider)
+	provInferred := false
+	if isPlaceholderNodeValue(provider) {
+		provInferred = true
+		provider = detected.Provider
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok": true,
 		"node": map[string]any{
 			"name":          h.cfg.Node.Name,
-			"location":      h.cfg.Node.Location,
-			"provider":      h.cfg.Node.Provider,
+			"location":      locZh,
+			"location_zh":   locZh,
+			"location_en":   locEn,
+			"provider":      provider,
+			"asn":           detected.ASN,
+			"public_ip":     detected.PublicIP,
+			"country_code":  detected.CountryCode,
+			"reverse_dns":   detected.ReverseDNS,
+			"inferred":      locInferred || provInferred,
+			"sources":       detected.Sources,
 			"ipv4_endpoint": h.cfg.Node.IPv4Endpoint,
 			"ipv6_endpoint": h.cfg.Node.IPv6Endpoint,
 			"h3_endpoint":   h.cfg.Node.H3Endpoint,

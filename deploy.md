@@ -41,6 +41,9 @@ sudo bash install.sh \
   --yes \
   --name "Tokyo Edge Node" \
   --location "Tokyo, JP"
+
+# 如果是多次执行 把第二个命令替换为这个
+sudo bash install.sh --repo HJrookie/sun-looking-glass --reconfigure
 ```
 
 > * 若需要配合 Nginx 反代仅本地监听，可在交互时输入 `n` 或传入 `--local-only`。
@@ -119,7 +122,7 @@ git push -u origin main
 
 # 打版本号标签触发自动编译发布
 git tag v0.1.0
-git push origin v0.1.0
+git push origin v0.1.1
 ```
 
 等待 GitHub Actions 运行完成后，即可在仓库 `Releases` 页面看到产物，并配合 [方式 1](#方式-1通过-github-release-一键安装推荐) 一键安装到任意 VPS。

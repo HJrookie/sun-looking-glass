@@ -69,11 +69,70 @@
         <span class="text-slate-500 dark:text-slate-400">{{ tr('visitorIp') }}</span>
         <span class="font-semibold tabular-nums">{{ info.visitor.ip }}</span>
       </div>
-      <div class="glass-subcard flex items-center justify-between gap-2 px-3.5 py-2.5">
-        <span class="shrink-0 text-slate-500 dark:text-slate-400">{{ tr('nodeLocation') }}</span>
-        <span class="truncate text-right font-semibold">
-          {{ info.node.location }}<span v-if="info.node.provider"> · {{ info.node.provider }}</span>
+
+      <div
+        v-if="info.node.public_ip"
+        class="glass-subcard flex items-center justify-between gap-2 px-3.5 py-2.5"
+      >
+        <span class="text-slate-500 dark:text-slate-400">{{ tr('nodePublicIp') }}</span>
+        <span class="font-semibold tabular-nums">
+          {{ info.node.public_ip }}
+          <span
+            v-if="info.node.asn"
+            class="ml-1 rounded bg-slate-900/5 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/10 dark:text-slate-400"
+          >
+            {{ info.node.asn }}
+          </span>
         </span>
+      </div>
+
+      <div class="glass-subcard relative flex items-center justify-between gap-2 px-3.5 py-2.5">
+        <div class="group relative flex shrink-0 items-center gap-1 text-slate-500 dark:text-slate-400">
+          <span>{{ tr('nodeLocation') }}</span>
+          <button
+            type="button"
+            @click.stop="showInferredTip = !showInferredTip"
+            class="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-900/10 hover:text-slate-700 dark:hover:bg-white/15 dark:hover:text-slate-200"
+            :aria-label="tr('nodeInferredTitle')"
+          >
+            <Info class="h-3.5 w-3.5" />
+          </button>
+
+          <!-- Inferred Disclaimer Tooltip -->
+          <div
+            class="pointer-events-none absolute bottom-full left-0 z-30 mb-2 w-72 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 text-left text-[11px] leading-relaxed text-slate-700 shadow-xl backdrop-blur-xl transition-all duration-150 dark:border-white/15 dark:bg-slate-900/95 dark:text-slate-200"
+            :class="
+              showInferredTip
+                ? 'visible translate-y-0 opacity-100'
+                : 'invisible translate-y-1 opacity-0 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100'
+            "
+          >
+            <div class="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+              <span class="flex items-center gap-1.5">
+                <Info class="h-3.5 w-3.5 text-amber-500" />
+                {{ tr('nodeInferredTitle') }}
+              </span>
+              <span
+                v-if="info.node.inferred"
+                class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+              >
+                {{ tr('nodeInferredBadge') }}
+              </span>
+            </div>
+            <p>{{ tr('nodeInferredTooltip') }}</p>
+            <div
+              v-if="info.node.sources?.length"
+              class="mt-2 border-t border-slate-900/5 pt-1.5 text-[10px] text-slate-500 dark:border-white/10 dark:text-slate-400"
+            >
+              {{ tr('nodeInferredSources') }}: {{ info.node.sources.join(' · ') }}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex min-w-0 items-center gap-1.5 text-right font-semibold">
+          <span v-if="info.node.country_code" class="shrink-0">{{ flag(info.node.country_code) }}</span>
+          <span class="truncate" :title="locationFullText">{{ locationFullText }}</span>
+        </div>
       </div>
       <div class="glass-subcard px-3.5 py-2.5">
         <div class="flex items-center justify-between">
@@ -136,8 +195,9 @@
 </template>
 
 <script>
-import { Server, Activity } from 'lucide-vue-next'
+import { Server, Activity, Info } from 'lucide-vue-next'
 import { formatBytes } from '../utils/formatters.js'
+import { countryCodeToFlag } from '../utils/traceClient.js'
 import { t } from '../utils/i18n.js'
 
 const BG_DOTS = (() => {
@@ -154,7 +214,8 @@ export default {
   name: 'NodeInfoCard',
   components: {
     Server,
-    Activity
+    Activity,
+    Info
   },
   props: {
     info: { type: Object, default: null },
@@ -165,10 +226,28 @@ export default {
   },
   data() {
     return {
-      bgDots: BG_DOTS
+      bgDots: BG_DOTS,
+      showInferredTip: false
     }
   },
+  mounted() {
+    document.addEventListener('click', this.onDocClick)
+  },
+  beforeUnmount() {
+    document.removeEventListener('click', this.onDocClick)
+  },
   computed: {
+    locationFullText() {
+      const node = this.info?.node
+      if (!node) return '--'
+      const loc = this.lang === 'en'
+        ? (node.location_en || node.location)
+        : (node.location_zh || node.location)
+      const parts = []
+      if (loc) parts.push(loc)
+      if (node.provider) parts.push(node.provider)
+      return parts.join(' · ') || '--'
+    },
     quotaPct() {
       if (!this.info?.quota?.daily_limit_bytes) return 0
       return Math.min(
@@ -181,8 +260,14 @@ export default {
     tr(key) {
       return t(this.lang, key)
     },
+    flag(code) {
+      return countryCodeToFlag(code)
+    },
     fmtBytes(b) {
       return formatBytes(b)
+    },
+    onDocClick() {
+      this.showInferredTip = false
     }
   }
 }

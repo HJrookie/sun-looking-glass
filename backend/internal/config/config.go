@@ -47,8 +47,8 @@ func Default() *Config {
 		},
 		Node: NodeConfig{
 			Name:     "Sun VPS Node",
-			Location: "Local Dev / San Jose, US",
-			Provider: "Sun Cloud",
+			Location: "",
+			Provider: "",
 		},
 		Security: SecurityConfig{
 			DailyTrafficGB:     100,

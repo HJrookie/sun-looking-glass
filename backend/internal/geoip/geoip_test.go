@@ -102,3 +102,45 @@ func TestClassifyRoute(t *testing.T) {
 		t.Fatalf("expected CU_9929, got %+v", primary9929)
 	}
 }
+
+func TestMergeNodeProbeData(t *testing.T) {
+	merged := MergeNodeProbeData(
+		"45.76.10.20",
+		&ipinfoPayload{
+			IP:       "45.76.10.20",
+			City:     "Tokyo",
+			Country:  "JP",
+			Org:      "AS20473 The Constant Company, LLC",
+			Hostname: "45.76.10.20.vultrusercontent.com",
+		},
+		&ipapiSinglePayload{
+			Status:      "success",
+			Country:     "日本",
+			CountryCode: "JP",
+			City:        "东京",
+			ISP:         "Vultr Holdings",
+			AS:          "AS20473 The Constant Company, LLC",
+		},
+		&ipapiSinglePayload{
+			Status:      "success",
+			Country:     "Japan",
+			CountryCode: "JP",
+			City:        "Tokyo",
+		},
+		&Info{ASN: "AS20473", CountryCode: "JP"},
+		"45.76.10.20.vultrusercontent.com",
+	)
+
+	if merged.ASN != "AS20473" {
+		t.Fatalf("expected AS20473, got %s", merged.ASN)
+	}
+	if merged.LocationZh != "日本 · 东京" {
+		t.Fatalf("expected 日本 · 东京, got %s", merged.LocationZh)
+	}
+	if merged.LocationEn != "Tokyo, JP" {
+		t.Fatalf("expected Tokyo, JP, got %s", merged.LocationEn)
+	}
+	if merged.Provider != "The Constant Company, LLC" {
+		t.Fatalf("expected stripped provider, got %s", merged.Provider)
+	}
+}

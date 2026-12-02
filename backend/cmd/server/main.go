@@ -49,8 +49,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("init speedtest handler failed: %v", err)
 	}
-	metaHandler := handler.NewMetaHandler(cfg, guard, collector)
 	geoResolver := geoip.NewResolver(cfg.Security.EnableGeoIP)
+	nodeProbe := geoip.NewNodeProbe(cfg.Security.EnableGeoIP, geoResolver)
+	nodeProbe.Start(ctx)
+
+	metaHandler := handler.NewMetaHandler(cfg, guard, collector, nodeProbe)
 	mtrHandler := handler.NewMTRHandler(cfg, guard, geoResolver)
 
 	mux := http.NewServeMux()

@@ -25,8 +25,8 @@ NON_INTERACTIVE="${SUN_LG_YES:-false}"
 RECONFIGURE="false"
 
 NODE_NAME="${SUN_LG_NODE_NAME:-Sun VPS Node}"
-NODE_LOCATION="${SUN_LG_NODE_LOCATION:-Global Edge}"
-NODE_PROVIDER="${SUN_LG_NODE_PROVIDER:-Sun Cloud}"
+NODE_LOCATION="${SUN_LG_NODE_LOCATION:-}"
+NODE_PROVIDER="${SUN_LG_NODE_PROVIDER:-}"
 LOCAL_BIN=""
 FROM_SOURCE="false"
 UNINSTALL="false"
@@ -166,6 +166,38 @@ is_port_in_use() {
   return 1
 }
 
+is_port_owned_by_self() {
+  local p="$1"
+  local existing_port="${2:-}"
+
+  if [[ -n "${existing_port}" && "${p}" == "${existing_port}" ]]; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${SERVICE_NAME}" 2>/dev/null; then
+      return 0
+    fi
+  fi
+
+  if command -v ss >/dev/null 2>&1; then
+    local matches
+    matches="$(ss -Htulnp 2>/dev/null | grep -E ":${p}([[:space:]]|$)" || true)"
+    if [[ -n "${matches}" ]] && echo "${matches}" | grep -q "${APP_NAME}" && ! echo "${matches}" | grep -qv "${APP_NAME}"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+is_port_in_use_by_other() {
+  local p="$1"
+  local existing_port="${2:-}"
+  if ! is_port_in_use "${p}"; then
+    return 1
+  fi
+  if is_port_owned_by_self "${p}" "${existing_port}"; then
+    return 1
+  fi
+  return 0
+}
+
 pick_free_port() {
   local attempt=0
   local candidate
@@ -188,19 +220,34 @@ has_tty() {
   [[ "${NON_INTERACTIVE}" != "true" && -r /dev/tty && -w /dev/tty ]]
 }
 
-prompt_network_settings() {
-  # If config already exists and user didn't ask to reconfigure, keep existing listen config
-  if [[ -f "${CONF_FILE}" && "${RECONFIGURE}" != "true" ]]; then
+read_existing_listen() {
+  local out_host=""
+  local out_port=""
+  if [[ -f "${CONF_FILE}" ]]; then
     local existing_listen
     existing_listen="$(grep -E '^[[:space:]]*listen:' "${CONF_FILE}" | head -n1 | sed -E 's/^[[:space:]]*listen:[[:space:]]*"?([^"#[:space:]]+)"?.*$/\1/' || true)"
     if [[ -n "${existing_listen}" && "${existing_listen}" == *:* ]]; then
-      PORT="${existing_listen##*:}"
-      LISTEN_HOST="${existing_listen%:*}"
-      LISTEN_HOST="${LISTEN_HOST#[}"
-      LISTEN_HOST="${LISTEN_HOST%]}"
-      [[ -z "${LISTEN_HOST}" ]] && LISTEN_HOST="0.0.0.0"
-      return
+      out_port="${existing_listen##*:}"
+      out_host="${existing_listen%:*}"
+      out_host="${out_host#[}"
+      out_host="${out_host%]}"
+      [[ -z "${out_host}" ]] && out_host="0.0.0.0"
     fi
+  fi
+  echo "${out_host}|${out_port}"
+}
+
+prompt_network_settings() {
+  local existing_pair existing_host existing_port
+  existing_pair="$(read_existing_listen)"
+  existing_host="${existing_pair%%|*}"
+  existing_port="${existing_pair##*|}"
+
+  # If config already exists and user didn't ask to reconfigure, keep existing listen config
+  if [[ -f "${CONF_FILE}" && "${RECONFIGURE}" != "true" && -n "${existing_port}" ]]; then
+    PORT="${existing_port}"
+    LISTEN_HOST="${existing_host}"
+    return
   fi
 
   # 1. Determine Port
@@ -209,8 +256,8 @@ prompt_network_settings() {
       log_err "指定的端口号无效: ${PORT}（有效范围 1-65535）"
       exit 1
     fi
-    if is_port_in_use "${PORT}"; then
-      log_warn "端口 ${PORT} 当前已被占用，若与现有服务冲突可能会导致启动失败。"
+    if is_port_in_use_by_other "${PORT}" "${existing_port}"; then
+      log_warn "端口 ${PORT} 当前已被其他程序占用，若与现有服务冲突可能会导致启动失败。"
     fi
   elif [[ -n "${PORT}" ]] && is_valid_port "${PORT}"; then
     # From SUN_LG_PORT env
@@ -219,32 +266,56 @@ prompt_network_settings() {
     echo "" > /dev/tty
     while true; do
       local input_port=""
-      printf "${C_CYAN}[配置]${C_RESET} 请输入服务监听端口 [1-65535]（直接回车将自动随机分配一个 20000+ 空闲端口）: " > /dev/tty
+      if [[ -n "${existing_port}" ]]; then
+        printf "${C_CYAN}[配置]${C_RESET} 请输入服务监听端口 [1-65535]（当前为 ${existing_port}，直接回车沿用当前端口，输入 r 重新随机分配 20000+ 端口）: " > /dev/tty
+      else
+        printf "${C_CYAN}[配置]${C_RESET} 请输入服务监听端口 [1-65535]（直接回车将自动随机分配一个 20000+ 空闲端口）: " > /dev/tty
+      fi
       IFS= read -r input_port < /dev/tty || input_port=""
       input_port="$(echo "${input_port}" | tr -d '[:space:]')"
 
       if [[ -z "${input_port}" ]]; then
+        if [[ -n "${existing_port}" ]]; then
+          PORT="${existing_port}"
+          log_ok "沿用当前端口: ${PORT}"
+        else
+          PORT="$(pick_free_port)"
+          log_ok "已自动分配未使用随机端口: ${PORT}"
+        fi
+        break
+      fi
+
+      if [[ "${input_port}" == "r" || "${input_port}" == "R" ]]; then
         PORT="$(pick_free_port)"
-        log_ok "已自动分配未使用随机端口: ${PORT}"
+        log_ok "已重新分配未使用随机端口: ${PORT}"
         break
       fi
 
       if ! is_valid_port "${input_port}"; then
-        log_warn "端口格式无效，请输入 1 ~ 65535 之间的数字，或直接回车自动分配。" > /dev/tty
+        log_warn "端口格式无效，请输入 1 ~ 65535 之间的数字，或直接回车。" > /dev/tty
         continue
       fi
 
-      if is_port_in_use "${input_port}"; then
+      if is_port_in_use_by_other "${input_port}" "${existing_port}"; then
         log_warn "检测到端口 ${input_port} 已被其他程序占用，请换一个端口（或直接回车随机生成）。" > /dev/tty
         continue
+      fi
+
+      if is_port_owned_by_self "${input_port}" "${existing_port}"; then
+        log_ok "端口 ${input_port} 当前正由 ${APP_NAME} 自身占用，将继续沿用该端口。"
       fi
 
       PORT="${input_port}"
       break
     done
   else
-    PORT="$(pick_free_port)"
-    log_ok "非交互模式：已自动分配未使用随机端口 ${PORT}"
+    if [[ -n "${existing_port}" ]]; then
+      PORT="${existing_port}"
+      log_ok "非交互模式：沿用当前端口 ${PORT}"
+    else
+      PORT="$(pick_free_port)"
+      log_ok "非交互模式：已自动分配未使用随机端口 ${PORT}"
+    fi
   fi
 
   # 2. Determine Listen Host (0.0.0.0 public vs 127.0.0.1 local)

@@ -7,8 +7,9 @@ server:
 
 node:
   name: "Sun VPS Node"
-  location: "San Jose, US"
-  provider: "Sun Cloud"
+  # 留空将自动通过 VPS 公网 IP / BGP ASN / GeoIP 推断（也可手动填写精确值覆盖）
+  location: ""
+  provider: ""
   # 可选：如果你在 Nginx 上配置了专门的 IPv4 / IPv6 / HTTP3 子域名，填入后前端会自动激活双栈与协议对比按钮
   ipv4_endpoint: ""
   ipv6_endpoint: ""
