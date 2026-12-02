@@ -1,0 +1,26 @@
+[Unit]
+Description=Sun Looking Glass Network Telemetry Service
+Documentation=https://github.com/YOUR_GITHUB_USER/sun-looking-glass
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sunlg
+Group=sunlg
+WorkingDirectory=/var/lib/sun-looking-glass
+ExecStart=/usr/local/bin/sun-looking-glass -config /etc/sun-looking-glass/config.yaml
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+# 注意：不要设置 NoNewPrivileges=true，否则会阻止 mtr-packet 的 CAP_NET_RAW / setuid 提权，导致 MTR / TCP 模式失败
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sun-looking-glass
+
+[Install]
+WantedBy=multi-user.target
