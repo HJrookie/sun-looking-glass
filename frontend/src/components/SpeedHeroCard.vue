@@ -7,7 +7,7 @@
         <div
           v-for="(m, mIdx) in modeOptions"
           :key="m.id"
-          class="group relative flex items-center"
+          class="relative flex items-center"
         >
           <div
             class="flex items-center rounded-xl transition"
@@ -20,7 +20,7 @@
             <button
               type="button"
               :disabled="isRunning"
-              @click="$emit('select-mode', m.id)"
+              @click="onSelectMode(m.id)"
               class="flex cursor-pointer items-center gap-1.5 py-1.5 pl-2.5 pr-1 text-xs font-medium disabled:cursor-not-allowed sm:pl-3"
             >
               <span
@@ -31,6 +31,10 @@
             </button>
             <button
               type="button"
+              @mouseenter="hoveredTooltip = m.id"
+              @mouseleave="hoveredTooltip = null"
+              @focus="hoveredTooltip = m.id"
+              @blur="hoveredTooltip = null"
               @click.stop="toggleTooltip(m.id)"
               class="mr-1 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-900/10 hover:text-slate-700 dark:hover:bg-white/15 dark:hover:text-slate-200"
               :aria-label="tr(m.labelKey)"
@@ -39,14 +43,14 @@
             </button>
           </div>
 
-          <!-- Frosted Glass Tooltip (Hover + Focus + Mobile Tap) -->
+          <!-- Frosted Glass Tooltip (Triggered only by Info icon hover/focus/tap) -->
           <div
             class="pointer-events-none absolute top-full z-30 mt-2 w-72 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 text-left text-[11px] leading-relaxed text-slate-700 shadow-xl backdrop-blur-xl transition-all duration-150 dark:border-white/15 dark:bg-slate-900/95 dark:text-slate-200 sm:w-80"
             :class="[
               mIdx >= 2 ? 'right-0 sm:left-0 sm:right-auto' : 'left-0',
-              activeTooltip === m.id
+              hoveredTooltip === m.id || activeTooltip === m.id
                 ? 'visible translate-y-0 opacity-100'
-                : 'invisible -translate-y-1 opacity-0 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100'
+                : 'invisible -translate-y-1 opacity-0'
             ]"
           >
             <div class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
@@ -435,7 +439,8 @@ export default {
   data() {
     return {
       modeOptions: MODE_OPTIONS,
-      activeTooltip: null
+      activeTooltip: null,
+      hoveredTooltip: null
     }
   },
   mounted() {
@@ -507,11 +512,17 @@ export default {
     tr(key) {
       return t(this.lang, key)
     },
+    onSelectMode(id) {
+      this.activeTooltip = null
+      this.hoveredTooltip = null
+      this.$emit('select-mode', id)
+    },
     toggleTooltip(id) {
       this.activeTooltip = this.activeTooltip === id ? null : id
     },
     onDocClick() {
       this.activeTooltip = null
+      this.hoveredTooltip = null
     },
     fmtSpeed(v) {
       return formatSpeedText(v)
